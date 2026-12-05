@@ -1,0 +1,8 @@
+bin/
+perfdiag-report-*.md
+# 本地 VM 登录脚本，含密码
+login.ex
+# API key，不要提交
+key.txt
+*.env
+.env*
