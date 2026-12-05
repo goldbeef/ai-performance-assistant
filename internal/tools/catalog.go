@@ -294,6 +294,16 @@ func catalog() []*Tool {
 			Params: PIDOptional | Duration | TopN, NeedsRoot: true, BPF: true, HeadFrac: 0.6,
 			Run: directReclaimTool,
 		},
+		{
+			Name: "drop_reasons",
+			Description: "eBPF (bpftrace on tracepoint skb:kfree_skb): why the kernel drops packets. Counts every " +
+				"dropped packet by kernel drop reason (kernel >= 5.17: e.g. NETFILTER_DROP, SOCKET_RCVBUFF, " +
+				"NO_SOCKET, TCP_CSUM, NEIGH_FAILED, IP_RPFILTER, QDISC_DROP, CPU_BACKLOG), the kernel function " +
+				"that dropped it and the protocol, with an explanation of each reason. Covers drop paths that " +
+				"have no SNMP counter. Use after net_drops when the layer is unclear, or to confirm the cause.",
+			Params: Duration | TopN, NeedsRoot: true, BPF: true, HeadFrac: 0.7,
+			Run: dropReasonsTool,
+		},
 	}
 }
 

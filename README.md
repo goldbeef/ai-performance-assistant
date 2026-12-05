@@ -2,7 +2,7 @@
 
 描述一个现象，例如“这个服务 P99 抖动”。LLM agent（Claude，或 OpenAI 及兼容接口）会在本机挑选并执行只读诊断工具（sysstat / procps / bcc / bpftrace），根据输出继续追查，最后生成一份 Markdown 诊断报告。
 
-方案来源：`../side-project-ideas.md` 的 PT1。本仓库是其中的 MVP：CLI、19 个内置安全诊断工具、超时和输出截断、Markdown 报告。
+方案来源：`../side-project-ideas.md` 的 PT1。本仓库是其中的 MVP：CLI、20 个内置安全诊断工具、超时和输出截断、Markdown 报告。
 
 ## 启动与使用
 
@@ -267,6 +267,7 @@ sudo -E ./perfdiag -provider openai -base-url http://localhost:11434/v1 -model q
 | `tcp_stats` | /proc/net/tcp{,6} + sar -n TCP,ETCP + ss -s | duration | 连接状态分析（TIME_WAIT 端口耗尽、CLOSE_WAIT 泄漏、SYN_SENT 等堆积），连接速率、重传 |
 | `net_drops` | /sys/class/net 统计 + ethtool -S/-g + tc -s qdisc + softnet_stat + /proc/net/snmp、netstat（即 `netstat -s` 的数据源）+ conntrack 统计 + iptables-save -c / nft | duration | 按层定位丢包和错误：网卡 ring 溢出、物理层错误、qdisc 丢包和限速（含 netem）、内核 backlog、UDP 缓冲区溢出、TCP 重传率、accept 队列溢出、socket 内存不足、conntrack 表满、防火墙规则丢包；UDP 丢包时列出是哪个 socket/进程 |
 | `tcp_tuning` | /proc/sys/net + 网卡速率 + ss -tinmp | — | TCP 缓冲区和窗口参数是否合理：按带宽时延积估算单连接吞吐上限；检查未协商窗口缩放的连接；区分三种缓冲瓶颈（对端接收窗口、本机发送缓冲、本机接收缓冲），并按进程汇总 |
+| `drop_reasons` | bpftrace（tracepoint `skb:kfree_skb`） | duration, top_n | 内核每丢一个包都记一次：按丢包原因（5.17+，如 NETFILTER_DROP、SOCKET_RCVBUFF、NEIGH_FAILED）、丢包的内核函数和协议统计，并解释每种原因；能覆盖没有计数器的丢包路径 |
 | `process_info` | /proc + cgroup | pid | 进程状态、limits、sched、fd、cgroup CPU 限流和内存上限 |
 | `runqlat` | bcc，失败时改用 bpftrace | pid?, duration | 调度排队延迟直方图 |
 | `biolatency` | bcc，失败时改用 bpftrace | duration | 每盘块 IO 延迟直方图 |
@@ -293,6 +294,7 @@ sudo -E ./perfdiag -provider openai -base-url http://localhost:11434/v1 -model q
 | `tcp_stats` 里 retrans/s 大于 0，或 `net_drops` 显示重传率高 | `tcp_retrans` | 重传发生在哪些连接上（地址和端口） |
 | %sys 高、上下文切换多 | `syscall_count` | 哪个进程、哪种 syscall 在刷屏 |
 | `free_memory` 显示 allocstall、pgscan_direct、compact_stall，memory PSI 高，或 cgroup 的 `memory.events` 里 high/max 在增长 | `direct_reclaim` | 哪些进程在回收里卡住、每次卡多久、一共卡了多久 |
+| `net_drops` 看不出是哪一层丢的（只有 IP discards、rx_dropped），或者用户说丢包但计数器都没动 | `drop_reasons` | 内核为什么丢这个包、在哪个函数丢的 |
 | 吞吐低：大文件传输慢、跨机房复制延迟大，而 CPU、丢包都正常 | `tcp_tuning` | 是不是缓冲区或窗口参数限制了单连接吞吐 |
 | 给了 `-pid`，或者怀疑是容器 | `process_info` | 进程状态、fd 数量、cgroup 的 CPU 限流和内存上限 |
 
@@ -395,6 +397,25 @@ sudo -E ./perfdiag -provider openai -base-url http://localhost:11434/v1 -model q
 | lo 上 netem 5% 丢包 + 20ms 延迟 | 报出 netem 及其参数“delay 20ms loss 5%”，没有流量时也会告警 |
 | iptables DROP 规则 + UDP 洪泛 | 防火墙丢包 1855.5 pkt/s，列出具体规则 |
 | `nf_conntrack_max=256` + 大量新 UDP 流 | conntrack 表 100% 满，drop 计数在增长 |
+
+### 丢包原因追踪（`drop_reasons`）
+
+`net_drops` 靠计数器，总有覆盖不到的丢包路径，比如 ARP 解析失败、rp_filter，或者只能看到笼统的 IP discards。`drop_reasons` 用 bpftrace 挂在 `skb:kfree_skb` tracepoint 上：内核每把一个包当作丢包释放，就记一次。
+
+- **按什么统计**：丢包原因（内核 5.17 以后的 `skb_drop_reason`）× 丢包的内核函数 × 协议，在内核里聚合，开销很小。
+- **原因编号转名字**：从 tracefs 的 format 文件读取，所以不同内核版本新增的原因也能显示名字。工具内置了约 90 种原因的解释，并标出哪些在少量时属于正常现象（NO_SOCKET、OTHERHOST、TCP_OLD_DATA 等）。这些原因速率不高时不告警，避免模型被背景噪声带偏。
+- **兼容性**：
+  - bpftrace 0.14（Ubuntu 22.04 自带）解析不了 tracepoint 里的 enum 字段，会报 "incomplete type"。遇到这个错误时，工具在脚本前声明这个 enum 后自动重试。新版 bpftrace 不会触发重试。
+  - 5.17 以前的内核没有原因字段，只按丢包的内核函数统计，报告里会注明。
+
+实测（虚拟机，内核 6.8，每个场景采样 5 秒）：
+
+| 场景 | `drop_reasons` 的结论 |
+| --- | --- |
+| 空闲基线 | `[ok]`，只有 2 个 unix socket 的 NOT_SPECIFIED |
+| UDP 接收缓冲溢出 | SOCKET_RCVBUFF 2366/s，位置 `__udp_queue_rcv_skb` |
+| iptables DROP + 大量发往未监听端口的 UDP | NETFILTER_DROP 19/s（`nft_do_chain`）告警；NO_SOCKET 980/s 标为“通常无害但速率偏高” |
+| 往同网段一个不存在的地址发 UDP（ARP 不通） | NEIGH_FAILED 44/s + NEIGH_QUEUEFULL 26/s。对照：同一时间 `net_drops` 显示 `[ok]`，计数器完全看不到 |
 
 ### TCP 连接状态分析（`tcp_stats`）
 
@@ -530,6 +551,7 @@ sudo -E ./perfdiag "数据库写入延迟升高" -o io-latency.md
 | 偶发 UDP 丢包（每 14～15 秒突发一批，其余时间正常） | 日志采集服务偶尔会丢一批日志，应用没有报错 | 2 / 10 | 1m47s | 无（模型自己把 `net_drops` 的窗口设成 60 秒） | 正确，置信度高：时间线显示 60 秒内 4 次突发、每次约 2988 个包，指出周期约 14～15 秒，并定位到进程。对照：同一场景下 5 秒窗口显示 `[ok]`，漏掉了 |
 | TCP 参数配置错误（关闭窗口缩放和接收缓冲自动调优，`tcp_rmem` max 改成 256 KB，lo 上 10 ms 延迟） | 本机服务之间传大文件很慢，吞吐只有几 MB/s，机器很空闲 | 3 / 11 | 1m08s | 无（第 2 轮主动调用 `tcp_tuning`） | 正确，置信度高：算出 64 KB / 10 ms ≈ 6.5 MB/s，和现象吻合；引用了 rwnd_limited 的连接和 lo 上的 netem |
 | `perfdiag watch` 触发（同一个偶发 UDP 丢包场景，watch 启动 20 秒后才开始突发） | 日志采集服务偶尔会丢一批日志，应用没有报错（作为 watch 的现象描述） | 3 / 11 | 2m03s（从触发算起） | 无 | 正确，置信度高：突发后 1 秒内由 `drop_udp` 规则触发；模型引用触发前时间线里 2987/s 的突发，又主动用 30 秒窗口的 `net_drops` 定位到 8 KB RCVBUF 的套接字和进程。诊断期间的 8 次后续突发只打印、没有重复诊断。`-no-diagnose` 对照：3 次突发各写一个事件文件，时间和发送端日志一致 |
+| 下一跳不可达（往同网段不存在的地址发 UDP syslog，ARP 无应答） | 这台机器往 10.0.2.250 的 syslog（UDP 514）发日志，对方说一条都没收到，应用没报错 | 3 / 9 | 2m21s | `drop_reasons`（第 2 轮主动调用） | 正确，置信度高：引用 NEIGH_FAILED 44/s 和 NEIGH_QUEUEFULL 21/s，判断丢在 ARP 解析阶段；旁证是 UDP 发送 93/s 而网卡只发出 4.4 pkt/s。`net_drops` 在这个场景下显示 `[ok]` |
 | 锁竞争（Python 16 个线程抢一把锁，持锁时 sleep） | Python 服务请求延迟很高，但 CPU 使用率很低 | 4 / 14 | 1m57s | `offcpu_profile`、`syscall_count`、`runqlat` | 方向正确，置信度中：off-CPU 栈显示阻塞在 Python 锁和 futex 上，但没有点明“持锁时 sleep”这个直接原因 |
 
 **已知局限**：
@@ -556,6 +578,7 @@ scenarios/           故障注入脚本
 - [x] 交互式追问（`-i`）
 - [ ] 保存会话，之后恢复（`perfdiag resume <id>`），用于修复前后对比
 - [x] qdisc 丢包和配置（netem、tbf 等），已并入 `net_drops`
+- [x] eBPF 丢包原因追踪（`drop_reasons`）
 - [ ] 网络工具补缺：`tcp_conn`（`ss -tin`，按对端汇总 rtt、重传、cwnd）
 - [ ] 用故障场景库跑自动回归，给每个场景的报告打分（LLM-judge + 关键词）
 - [ ] 动态生成 bpftrace 脚本，并做安全校验（探针白名单、禁止写操作、限制 map 大小）
