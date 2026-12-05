@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -187,4 +188,30 @@ func tailLines(s string, n int) string {
 		lines = lines[len(lines)-n:]
 	}
 	return strings.Join(lines, "\n") + "\n"
+}
+
+var dmesgTimeRe = regexp.MustCompile(`^\[(\w{3} \w{3} [ \d]\d \d{2}:\d{2}:\d{2} \d{4})\]`)
+
+// dmesgSince keeps `dmesg -T` lines stamped at or after since; lines without
+// a timestamp follow the previous line. It returns the kept text and the
+// number of dropped lines.
+func dmesgSince(out string, since time.Time) (string, int) {
+	var keep []string
+	hidden, keepCur := 0, true
+	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+		if m := dmesgTimeRe.FindStringSubmatch(line); m != nil {
+			if t, err := time.ParseInLocation("Mon Jan _2 15:04:05 2006", m[1], since.Location()); err == nil {
+				keepCur = !t.Before(since.Truncate(time.Second))
+			}
+		}
+		if keepCur {
+			keep = append(keep, line)
+		} else if line != "" {
+			hidden++
+		}
+	}
+	if len(keep) == 0 {
+		return "", hidden
+	}
+	return strings.Join(keep, "\n") + "\n", hidden
 }

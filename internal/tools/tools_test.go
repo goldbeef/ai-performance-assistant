@@ -221,3 +221,33 @@ func TestExecRunner(t *testing.T) {
 		t.Fatalf("Timeout: %+v %v", res, err)
 	}
 }
+
+func TestKernelLogSince(t *testing.T) {
+	dmesg := `[Sat Dec  5 08:39:15 2026] nf_conntrack: table full, dropping packet
+[Sat Dec  5 08:39:15 2026] continuation of an old message
+    indented continuation
+[Sat Dec  5 08:44:01 2026] netem: version 1.3
+[Sat Dec  5 08:45:30 2026] new message
+`
+	fr := &fakeRunner{out: map[string]CmdResult{"dmesg": {Stdout: dmesg}}}
+	env := testEnv(t, fr)
+	env.LogSince = time.Date(2026, 12, 5, 8, 44, 1, 500, time.Local)
+	r := NewRegistry(env, Options{}).Execute(context.Background(), "kernel_log", json.RawMessage(`{}`))
+	if r.IsError {
+		t.Fatal(r.Output)
+	}
+	if strings.Contains(r.Output, "table full") || strings.Contains(r.Output, "indented") {
+		t.Errorf("old lines leaked:\n%s", r.Output)
+	}
+	for _, want := range []string{"[note] 3 kernel messages from before 08:44:01 are omitted.", "netem: version 1.3", "new message"} {
+		if !strings.Contains(r.Output, want) {
+			t.Errorf("missing %q:\n%s", want, r.Output)
+		}
+	}
+
+	env.LogSince = time.Time{}
+	r = NewRegistry(env, Options{}).Execute(context.Background(), "kernel_log", json.RawMessage(`{}`))
+	if !strings.Contains(r.Output, "table full") || strings.Contains(r.Output, "[note]") {
+		t.Errorf("without LogSince everything is shown:\n%s", r.Output)
+	}
+}

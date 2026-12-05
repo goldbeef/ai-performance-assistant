@@ -541,21 +541,49 @@ sudo -E ./perfdiag -provider openai -base-url http://localhost:11434/v1 -model q
 
 ## 评测：故障注入场景
 
-诊断准确度要靠可复现的故障场景回归（见 PT1 的“风险”一节）。`scenarios/inject.sh` 提供 6 个场景，请在**一次性 Linux 虚拟机**上以 root 运行：
-
-| 场景 | 注入方式 | 期望结论 |
-| --- | --- | --- |
-| `cpu-saturation` | stress-ng --cpu 2×nproc | CPU 饱和，runqlat 长尾 |
-| `cgroup-throttle` | systemd-run CPUQuota=50% | cgroup 限流，宿主机 CPU 空闲 |
-| `memory-pressure` | stress-ng --vm 90% | 内存压力，PSI memory 升高 |
-| `io-latency` | fio 4k 随机写 iodepth 64 | 磁盘饱和，await 和 biolatency 长尾 |
-| `net-loss` | tc netem 5% 丢包 + 20ms | TCP 重传 |
-| `syscall-storm` | stress-ng --switch | %sys 高，syscall 风暴 |
+诊断准确度要靠可复现的故障场景做回归（见 PT1 的“风险”一节）。`perfdiag eval` 在本机依次注入故障、运行诊断，然后给报告打分。改了 prompt 或工具之后跑一遍，就能看出有没有让别的场景变差。
 
 ```bash
-sudo scenarios/inject.sh io-latency 300 &
-sudo -E ./perfdiag "数据库写入延迟升高" -o io-latency.md
+# 在一次性 Linux 虚拟机上以 root 运行；会修改 tc、iptables、sysctl 并制造负载，结束后恢复
+sudo -E ./perfdiag eval -list                        # 列出场景
+sudo -E ./perfdiag eval -yes -max-turns 8 -max-duration 5 -o eval-base
+sudo -E ./perfdiag eval -yes -run 'udp|tcp' -repeat 3 # 只跑部分场景，每个跑 3 次看通过率
+sudo -E ./perfdiag eval -yes -baseline eval-base/results.json   # 和上一次对比，有回归时退出码非 0
 ```
+
+**内置 16 个场景**（编进了二进制，拷一个文件到虚拟机就能跑）：
+
+- **CPU**：CPU 饱和、cgroup CPU 限流；
+- **内存**：cgroup 内存回收（`MemoryHigh`）；
+- **磁盘**：IO 饱和；
+- **应用**：锁竞争、CLOSE_WAIT 泄漏；
+- **网络**：
+  - 丢包：UDP 接收缓冲溢出、偶发 UDP 突发丢包、accept 队列溢出、netem 丢包延迟、iptables 随机丢 SYN、conntrack 表满、ARP 不可达；
+  - 吞吐和延迟：TCP 参数配置错误、单个服务端口延迟；
+- **无故障基线**：检查误报。
+
+**怎么打分**：三项都满足才算通过。
+
+1. **关键词**：每个场景写了几行 `expect`，每行是一组用 `|` 分隔的关键词（不区分大小写，可以是正则），报告里必须各命中一个。例如 conntrack 表满要同时提到“conntrack”和“表满”或 “nf_conntrack_max”。
+2. **期望工具**：有些场景要求调用了某个工具，例如 ARP 不可达要调用 `drop_reasons` 或 `net_drops`。
+3. **模型判分**：把注入的真实根因和报告一起交给模型，按 0～10 分打分，≥ 7 分算通过。评分标准写在 `internal/eval/run.go` 里。可以用 `-no-judge` 关掉，或用 `-judge-model` 换一个判分模型。
+
+**输出**：`-o` 目录下有每个场景的完整诊断报告、setup 日志、`results.json`，以及 `summary.md`（通过率、平均判分、耗时、tokens，和基线对比时标出回归和改进）。
+
+**加场景**：在 `internal/eval/scenarios/` 下新建一个 `.sh` 文件。头部用 `# key: value` 写问题描述、根因、`expect`、`tools`、`pid`（pgrep 模式）、`requires`、`warmup`，正文定义 `setup()`（启动故障并保持运行，结束时整个进程组会被杀掉）和 `teardown()`（恢复系统改动，无论成功、失败还是 Ctrl-C 都会执行）。问题描述里可以用 `{pid}` 或 `{函数名}` 占位，运行时替换成 PID 或脚本里同名函数的输出。也可以用 `-scenarios 目录` 从磁盘读取场景，不用重新编译。
+
+**第一轮结果**（2026-12-05，arm64 虚拟机，6.8 内核，gpt-5 诊断兼判分，`-max-turns 8 -max-duration 5`）：**通过 13 / 16**，用时 29 分钟，共 75 万 token（平均每个场景 4.7 万）。13 个通过的场景里，12 个判分 10 分，slow-peer 9 分。
+
+3 个失败（arp-unreachable 1 分、healthy 1 分、lock-contention 2 分）的原因相同：**前一个场景的痕迹误导了模型**。dmesg 里残留的 “nf_conntrack: table full”、开机以来的累计计数、CPU 场景刚结束时还没降下来的 PSI avg60，被模型当成了当前问题。例如 arp-unreachable 场景里，`drop_reasons` 当下给出的是 NEIGH_FAILED，模型却把根因判成了几分钟前的 conntrack 表满。这个场景的关键词其实都命中了（报告在“排除项”里提到了 ARP），是判分模型把它判成了错误，这也说明只看关键词是不够的。
+
+据此做了两类修复：
+
+- **评测隔离**：每个场景的 `kernel_log` 只显示该场景开始之后的内核日志（只是过滤显示，不清空 dmesg）；场景之间等到 PSI avg60 < 10% 且 load1 < 核数/2 再开始；healthy 场景第一个跑。
+- **prompt**：按“是否正在发生”给证据排序。窗口内的速率、当前占用和实时追踪说明现在的情况；累计值、PSI avg60、历史日志只能作为线索。当前证据里有和现象吻合的原因时，以它为根因。
+
+重跑验证时遇到 OpenAI 额度用完（HTTP 429），修复效果还没验证。评测框架因此也做了改进：诊断在调用第一个工具之前就失败的，记为 error（环境或 API 问题），不算失败、不算回归；连续 2 次出现时中止整个评测。
+
+`scenarios/inject.sh` 还保留着，用来手动注入故障、自己观察诊断过程。
 
 ### 实测结果
 
@@ -581,7 +609,7 @@ sudo -E ./perfdiag "数据库写入延迟升高" -o io-latency.md
 
 **已知局限**：
 - **eBPF 只能看到 C 层的栈**：看不到是哪一行 Python 或 Java 代码持有锁，需要 py-spy、async-profiler 这类语言级的 profiler。
-- **网络 RTT 还测不出**：qdisc 加进 `net_drops` 之后，模型能直接从 tc 读到 netem 的配置（最初那次测试只能靠 dmesg 线索推断），但没有 netem 时，链路本身的延迟和 RTT 变化还看不到（见路线图里的 `tcp_conn`）。
+- **RTT 只能从已有连接上看**：`tcp_conn` 读的是内核在已有 TCP 连接上测到的 RTT，没有流量的路径测不出来，也不做主动探测（ping、TCP 握手计时）。
 - **还没测的场景**：加强版内存压力（需要开 swap）、`syscall-storm`、Claude 后端、`-no-bpf` 模式。
 
 ## 开发
@@ -605,7 +633,7 @@ scenarios/           故障注入脚本
 - [x] qdisc 丢包和配置（netem、tbf 等），已并入 `net_drops`
 - [x] eBPF 丢包原因追踪（`drop_reasons`）
 - [x] `tcp_conn`：按对端汇总 RTT、重传、RTO 退避
-- [ ] 用故障场景库跑自动回归，给每个场景的报告打分（LLM-judge + 关键词）
+- [x] 用故障场景库跑自动回归，给每个场景的报告打分（`perfdiag eval`：关键词 + 期望工具 + 模型判分，支持和基线对比）
 - [ ] 动态生成 bpftrace 脚本，并做安全校验（探针白名单、禁止写操作、限制 map 大小）
 - [ ] K8s：DaemonSet 部署，按 Pod 名解析 PID 和 cgroup
 - [x] 监控模式（`perfdiag watch`）：每秒采样，规则触发时自动诊断

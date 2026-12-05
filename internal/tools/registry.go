@@ -62,7 +62,10 @@ type Env struct {
 	MaxDuration int    // upper bound for the duration parameter, seconds
 	// MaxLongDuration is the bound for LongWindow tools (counter sampling).
 	MaxLongDuration int
-	IsRoot          func() bool
+	// LogSince, when set, hides kernel log lines older than this time
+	// (perfdiag eval uses it so one scenario's messages do not leak into the next).
+	LogSince time.Time
+	IsRoot   func() bool
 }
 
 // NewEnv returns an Env for the local host.

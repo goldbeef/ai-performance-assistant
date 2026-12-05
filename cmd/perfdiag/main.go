@@ -36,6 +36,7 @@ const usage = `perfdiag — AI 性能诊断助手（eBPF + Claude）
   perfdiag [diagnose] [flags] "现象描述"     运行诊断并生成 Markdown 报告
   perfdiag [diagnose] [flags]               不写描述：体检模式，全面检查并报告异常
   perfdiag watch [flags] ["现象描述"]       持续监控，异常出现时自动诊断（抓偶发问题）
+  perfdiag eval -yes [-run 正则]             在一次性虚拟机上注入故障场景，给诊断结果打分（回归测试）
   perfdiag tools list                       列出内置诊断工具
   perfdiag tools run <name> ['{"pid":1}']   不经过模型，直接运行单个工具
   perfdiag version
@@ -72,6 +73,8 @@ func main() {
 		err = runTools(args[1:])
 	case "watch":
 		err = runWatch(args[1:])
+	case "eval":
+		err = runEval(args[1:])
 	case "version", "--version":
 		fmt.Println(version)
 	case "help", "-h", "--help":
@@ -365,6 +368,7 @@ type commonFlags struct {
 	providerName, model, baseURL, effort *string
 	maxTurns, maxDur, maxLongDur, maxOut *int
 	noBPF, verbose                       *bool
+	env                                  *tools.Env // set by build
 }
 
 func addCommonFlags(fs *flag.FlagSet) *commonFlags {
@@ -393,6 +397,7 @@ func (c *commonFlags) build(followUpTurns int) (*agent.Agent, report.Meta, error
 	env.MaxDuration = *c.maxDur
 	env.MaxLongDuration = *c.maxLongDur
 	env.MaxOutput = *c.maxOut
+	c.env = env
 	reg := tools.NewRegistry(env, tools.Options{DisableBPF: *c.noBPF})
 
 	provider, err := newProvider(*c.providerName, *c.model, *c.baseURL, *c.effort)

@@ -195,3 +195,24 @@ func TestClientErrorNotRetried(t *testing.T) {
 		t.Fatalf("401 must not be retried, got %d requests", len(api.requests))
 	}
 }
+
+// A plain completion (no tools, e.g. the eval judge) asked for a final
+// answer must not send tool_choice: the API rejects it with HTTP 400.
+func TestFinalWithoutToolsOmitsToolChoice(t *testing.T) {
+	api := &fakeAPI{responses: []func(http.ResponseWriter){
+		ok(`{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"{\"score\":9}"}}]}`),
+	}}
+	p := newProvider(t, api, "")
+	turn, err := p.Start("judge", "grade this", nil).Next(context.Background(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if turn.Text != `{"score":9}` {
+		t.Errorf("text = %q", turn.Text)
+	}
+	for _, k := range []string{"tool_choice", "tools"} {
+		if _, ok := api.requests[0][k]; ok {
+			t.Errorf("%s must be omitted without tools: %v", k, api.requests[0])
+		}
+	}
+}

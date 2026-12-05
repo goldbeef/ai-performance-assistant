@@ -169,7 +169,9 @@ func (c *conversation) Next(ctx context.Context, final bool) (*llm.Turn, error) 
 		Tools:           c.tools,
 		ReasoningEffort: c.p.cfg.ReasoningEffort,
 	}
-	if final {
+	// tool_choice is rejected when no tools are defined (e.g. a plain
+	// completion such as the eval judge).
+	if final && len(c.tools) > 0 {
 		req.ToolChoice = "none"
 	}
 	resp, err := c.p.do(ctx, req)

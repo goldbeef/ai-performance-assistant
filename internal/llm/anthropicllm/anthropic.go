@@ -86,7 +86,7 @@ func (c *conversation) Next(ctx context.Context, final bool) (*llm.Turn, error) 
 		params.Betas = append(params.Betas, anthropic.AnthropicBetaServerSideFallback2026_07_01)
 		params.Fallbacks = anthropic.BetaFallbacksParamOfDefault()
 	}
-	if final {
+	if final && len(c.tools) > 0 {
 		params.ToolChoice = anthropic.BetaToolChoiceUnionParam{OfNone: &anthropic.BetaToolChoiceNoneParam{}}
 	}
 

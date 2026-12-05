@@ -58,7 +58,15 @@ func catalog() []*Tool {
 				if err != nil {
 					return "", err
 				}
-				res.Stdout = tailLines(res.Stdout, 80)
+				note := ""
+				if !e.LogSince.IsZero() {
+					var hidden int
+					res.Stdout, hidden = dmesgSince(res.Stdout, e.LogSince)
+					if hidden > 0 {
+						note = fmt.Sprintf("[note] %d kernel messages from before %s are omitted.\n", hidden, e.LogSince.Format("15:04:05"))
+					}
+				}
+				res.Stdout = note + tailLines(res.Stdout, 80)
 				return checkExit(res)
 			},
 		},
