@@ -1,7 +1,7 @@
-# description: cgroup CPU 限流：systemd CPUQuota=50%，带 -pid
-# symptom: 这个服务（PID {pid}）响应很慢，但是机器整体 CPU 并不忙
+# description: cgroup CPU throttling: systemd CPUQuota=50%, with -pid
+# symptom: This service (PID {pid}) responds slowly, but the host's CPU is not busy overall
 # root_cause: The process runs in a systemd scope/service with CPUQuota=50% (cpu.max 50000/100000) while needing 2 CPUs, so it is throttled (nr_throttled growing) although the host is mostly idle. The report should name cgroup CPU throttling / the quota.
-# expect: throttl|限流|节流|CPUQuota|cpu.max|quota|配额
+# expect: throttl|CPUQuota|cpu.max|quota
 # pid: stress-ng --cpu 2
 # requires: stress-ng systemd-run
 # warmup: 8

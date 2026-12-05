@@ -21,28 +21,28 @@ import (
 func runEval(args []string) error {
 	fs_ := flag.NewFlagSet("eval", flag.ContinueOnError)
 	cf := addCommonFlags(fs_)
-	runRe := fs_.String("run", "", "只跑名字匹配这个正则的场景")
-	list := fs_.Bool("list", false, "列出场景后退出")
-	dir := fs_.String("scenarios", "", "从目录读取场景（*.sh），默认用编进二进制的内置场景")
-	out := fs_.String("o", "", "结果目录（默认 eval-<时间>）")
-	repeat := fs_.Int("repeat", 1, "每个场景跑几次（模型输出有随机性，多跑几次看通过率）")
-	baseline := fs_.String("baseline", "", "上一次的 results.json，用来对比、标出回归")
-	noJudge := fs_.Bool("no-judge", false, "不用模型判分，只检查关键词和工具")
-	judgeModel := fs_.String("judge-model", "", "判分用的模型（默认和诊断相同）")
-	timeout := fs_.Duration("timeout", 10*time.Minute, "单次诊断的超时")
-	pause := fs_.Duration("pause", 5*time.Second, "场景之间的最短间隔")
-	settleMax := fs_.Duration("settle", 3*time.Minute, "场景之间最多等多久让机器恢复平静（PSI avg60 < 10% 且 load1 < 核数/2），0 表示不等")
-	yes := fs_.Bool("yes", false, "确认在本机注入故障（只在一次性虚拟机上运行）")
+	runRe := fs_.String("run", "", "only run scenarios whose name matches this regexp")
+	list := fs_.Bool("list", false, "list the scenarios and exit")
+	dir := fs_.String("scenarios", "", "read scenarios (*.sh) from a directory instead of the built-in ones")
+	out := fs_.String("o", "", "results directory (default eval-<time>)")
+	repeat := fs_.Int("repeat", 1, "runs per scenario (model output varies; repeat to measure the pass rate)")
+	baseline := fs_.String("baseline", "", "results.json of an earlier run, to compare against and flag regressions")
+	noJudge := fs_.Bool("no-judge", false, "skip the model judge; check keywords and tools only")
+	judgeModel := fs_.String("judge-model", "", "model for the judge (default: same as the diagnosis)")
+	timeout := fs_.Duration("timeout", 10*time.Minute, "timeout per diagnosis")
+	pause := fs_.Duration("pause", 5*time.Second, "minimum pause between scenarios")
+	settleMax := fs_.Duration("settle", 3*time.Minute, "how long to wait at most between scenarios for the host to settle (PSI avg60 < 10% and load1 < CPUs/2); 0 disables")
+	yes := fs_.Bool("yes", false, "confirm injecting faults into this host (run only on a disposable VM)")
 	fs_.Usage = func() {
-		fmt.Fprintln(fs_.Output(), "用法: perfdiag eval [flags]")
-		fmt.Fprintln(fs_.Output(), "在本机依次注入故障场景、运行诊断，并按关键词、期望工具和模型判分打分。需要 root，只在一次性虚拟机上运行。")
+		fmt.Fprintln(fs_.Output(), "usage: perfdiag eval [flags]")
+		fmt.Fprintln(fs_.Output(), "Injects fault scenarios into this host one by one, runs a diagnosis for each and scores it by keywords, expected tools and a model judge. Needs root; run only on a disposable VM.")
 		fs_.PrintDefaults()
 	}
 	if err := fs_.Parse(args); err != nil {
 		return err
 	}
 	if fs_.NArg() > 0 {
-		return fmt.Errorf("eval 不接受位置参数：%q", fs_.Args())
+		return fmt.Errorf("eval takes no positional arguments: %q", fs_.Args())
 	}
 
 	var src fs.FS = eval.Builtin()
@@ -65,7 +65,7 @@ func runEval(args []string) error {
 			}
 		}
 		if len(keep) == 0 {
-			return fmt.Errorf("-run %q 没有匹配任何场景", *runRe)
+			return fmt.Errorf("-run %q matches no scenario", *runRe)
 		}
 		scenarios = keep
 	}
@@ -83,10 +83,10 @@ func runEval(args []string) error {
 		}
 	}
 	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
-		return errors.New("eval 会注入故障（tc、iptables、sysctl、cgroup），需要在 Linux 上以 root 运行")
+		return errors.New("eval injects faults (tc, iptables, sysctl, cgroups) and must run as root on Linux")
 	}
 	if !*yes {
-		return fmt.Errorf("eval 会在本机注入 %d 个故障场景（修改 tc、iptables、sysctl 并制造负载，结束后会恢复）。请只在一次性虚拟机上运行，确认后加 -yes", len(scenarios))
+		return fmt.Errorf("eval will inject %d fault scenarios into this host (changing tc, iptables and sysctls and generating load; all restored afterwards). Run it only on a disposable VM, and pass -yes to confirm", len(scenarios))
 	}
 
 	ag, meta, err := cf.build(0)
@@ -102,7 +102,7 @@ func runEval(args []string) error {
 		if judge, err = newProvider(*cf.providerName, m, *cf.baseURL, *cf.effort); err != nil {
 			return err
 		}
-		fmt.Fprintf(os.Stderr, "判分模型: %s / %s\n", judge.Name(), judge.Model())
+		fmt.Fprintf(os.Stderr, "judge model: %s / %s\n", judge.Name(), judge.Model())
 	}
 
 	if *out == "" {
@@ -119,13 +119,13 @@ func runEval(args []string) error {
 		BeforeScenario: func(t time.Time) { cf.env.LogSince = t },
 	}, scenarios)
 
-	header := fmt.Sprintf("| 项 | 值 |\n| --- | --- |\n| 时间 | %s |\n| 主机 | %s |\n| 内核 | %s |\n| 诊断模型 | %s |\n| 参数 | max-turns %d，max-duration %ds，repeat %d |",
+	header := fmt.Sprintf("| Item | Value |\n| --- | --- |\n| Time | %s |\n| Host | %s |\n| Kernel | %s |\n| Diagnosis model | %s |\n| Flags | max-turns %d, max-duration %ds, repeat %d |",
 		start.Format("2006-01-02 15:04"), meta.Host, meta.Kernel, meta.Model, *cf.maxTurns, *cf.maxDur, *repeat)
 	if judge != nil {
-		header += fmt.Sprintf("\n| 判分模型 | %s / %s（≥ %d 分算通过） |", judge.Name(), judge.Model(), eval.JudgePass)
+		header += fmt.Sprintf("\n| Judge model | %s / %s (pass at ≥ %d) |", judge.Name(), judge.Model(), eval.JudgePass)
 	}
 	if *baseline != "" {
-		header += "\n| 基线 | " + *baseline + " |"
+		header += "\n| Baseline | " + *baseline + " |"
 	}
 	path, err := eval.WriteSummary(*out, results, base, header)
 	if err != nil {
@@ -140,21 +140,21 @@ func runEval(args []string) error {
 			pass++
 		}
 	}
-	fmt.Fprintf(os.Stderr, "\n通过 %d / %d，用时 %s。汇总：%s\n", pass, ran, time.Since(start).Round(time.Second), path)
+	fmt.Fprintf(os.Stderr, "\nPassed %d / %d in %s. Summary: %s\n", pass, ran, time.Since(start).Round(time.Second), path)
 	if runErr != nil {
-		return fmt.Errorf("评测中断：%w（已完成的结果已写入 %s）", runErr, *out)
+		return fmt.Errorf("eval aborted: %w (results so far are in %s)", runErr, *out)
 	}
 	if base != nil {
 		if reg := eval.Regressions(results, base); len(reg) > 0 {
-			return fmt.Errorf("相对基线有回归：%s", strings.Join(reg, "、"))
+			return fmt.Errorf("regressions against the baseline: %s", strings.Join(reg, ", "))
 		}
 	}
 	if pass < ran {
-		return fmt.Errorf("%d 个场景运行未通过", ran-pass)
+		return fmt.Errorf("%d scenario runs failed", ran-pass)
 	}
 	for _, r := range results {
 		if r.Status == "error" {
-			return fmt.Errorf("有场景运行出错（%s），结果不完整", r.Reason)
+			return fmt.Errorf("a scenario run errored (%s); results are incomplete", r.Reason)
 		}
 	}
 	return nil

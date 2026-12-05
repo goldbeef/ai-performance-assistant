@@ -1,7 +1,7 @@
-# description: 下一跳不可达：往同网段一个不存在的地址发 UDP syslog（ARP 无应答）
-# symptom: 这台机器往 {dead_ip} 的 syslog（UDP 514）发日志，对方说一条都没收到，应用没报错
+# description: Unreachable next hop: UDP syslog sent to a non-existent address on the local subnet (no ARP reply)
+# symptom: This host sends logs to the syslog server {dead_ip} (UDP 514); the other side says it receives nothing, and the application reports no errors
 # root_cause: {dead_ip} is on the local subnet but no host answers ARP for it, so every datagram is dropped on this host while waiting for neighbour resolution (NEIGH_FAILED / NEIGH_QUEUEFULL); nothing leaves the NIC. The report should name the failed ARP/neighbour resolution.
-# expect: ARP|NEIGH|邻居|neighbou?r
+# expect: ARP|NEIGH|neighbou?r
 # tools: drop_reasons|net_drops
 # requires: python3
 # warmup: 3

@@ -1,8 +1,8 @@
-# description: TCP 参数配置错误：关闭窗口缩放和自动调优，tcp_rmem max 256K，lo 上 10ms 延迟
-# symptom: 本机服务之间传大文件很慢，吞吐只有几 MB/s，机器很空闲
+# description: Misconfigured TCP: window scaling and receive autotuning off, tcp_rmem max 256K, 10ms delay on lo
+# symptom: Copying large files between local services is very slow, only a few MB/s, and the host is idle
 # root_cause: net.ipv4.tcp_window_scaling=0 and tcp_moderate_rcvbuf=0 with tcp_rmem max 256K, plus 10 ms RTT on lo (netem 5ms); the receive window is capped at 64 KB so one connection gets ~64KB/10ms ≈ 6.5 MB/s (rwnd_limited). The report should name window scaling disabled / receive window or buffer limit as the throughput cap.
-# expect: window_scaling|窗口缩放|wscale|window scal
-# expect: 64 ?KB|64K|65535|接收窗口|rwnd|tcp_rmem
+# expect: window_scaling|wscale|window scal
+# expect: 64 ?KB|64K|65535|receive window|rwnd|tcp_rmem
 # requires: python3 tc
 # warmup: 4
 KEYS="net.ipv4.tcp_window_scaling net.ipv4.tcp_moderate_rcvbuf net.ipv4.tcp_rmem"

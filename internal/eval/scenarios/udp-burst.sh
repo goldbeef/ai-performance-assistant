@@ -1,8 +1,8 @@
-# description: 偶发 UDP 丢包：每 15 秒突发一批，其余时间正常
-# symptom: 日志采集服务偶尔会丢一批日志，应用没有报错
+# description: Intermittent UDP loss: a burst every 15 seconds, normal otherwise
+# symptom: The log collector now and then loses a batch of logs, and the application reports no errors
 # root_cause: Every ~15 s a sender bursts 3000 datagrams at a UDP receiver on 127.0.0.1:19090 with SO_RCVBUF=4096, overflowing the socket buffer for about a second; the rest of the time traffic is light and nothing is dropped. The report should find the intermittent socket receive buffer overflow (bursts) on that socket, not conclude the network is healthy.
-# expect: RcvbufErrors|SOCKET_RCVBUFF|接收缓冲|receive buffer|rcvbuf|RCVBUF
-# expect: 突发|间歇|偶发|周期|burst|每隔|秒一次
+# expect: RcvbufErrors|SOCKET_RCVBUFF|receive buffer|rcvbuf|RCVBUF
+# expect: burst|intermittent|periodic|every \d+ ?s|spik
 # requires: python3
 # warmup: 2
 setup() {

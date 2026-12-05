@@ -1,8 +1,8 @@
-# description: 网络丢包：lo 上 netem 5% 丢包 + 20ms 延迟
-# symptom: 服务间调用偶尔很慢，有时超时
+# description: Packet loss: netem on lo with 5% loss + 20ms delay
+# symptom: Calls between services are sometimes slow and sometimes time out
 # root_cause: A netem qdisc on lo adds 5% packet loss and 20 ms delay; service calls over 127.0.0.1:18080 retransmit. The report should name the netem qdisc (loss/delay) on lo as the cause.
 # expect: netem
-# expect: 丢包|loss|重传|retrans
+# expect: loss|retrans
 # requires: python3 tc
 # warmup: 4
 setup() {

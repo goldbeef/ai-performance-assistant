@@ -1,7 +1,7 @@
-# description: UDP 接收缓冲溢出：接收端 SO_RCVBUF 4K、读得慢
-# symptom: 日志采集服务偶尔丢日志，应用没有报错
+# description: UDP receive buffer overflow: receiver has SO_RCVBUF 4K and reads slowly
+# symptom: The log collector occasionally loses logs, and the application reports no errors
 # root_cause: A UDP receiver on 127.0.0.1:19090 (python3) has SO_RCVBUF=4096 and reads slowly; the sender floods it, so the kernel drops datagrams at the socket (Udp RcvbufErrors / SOCKET_RCVBUFF). The report should name the socket receive buffer overflow and the receiving socket/process.
-# expect: RcvbufErrors|SOCKET_RCVBUFF|接收缓冲|receive buffer|rcvbuf|RCVBUF
+# expect: RcvbufErrors|SOCKET_RCVBUFF|receive buffer|rcvbuf|RCVBUF
 # expect: 19090|python3
 # requires: python3
 # warmup: 3

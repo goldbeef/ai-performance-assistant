@@ -72,7 +72,7 @@ func Summary(results, baseline []Result, header string) string {
 		base, _ = aggregate(baseline)
 	}
 	var b strings.Builder
-	b.WriteString("# perfdiag 评测结果\n\n")
+	b.WriteString("# perfdiag eval results\n\n")
 	if header != "" {
 		b.WriteString(header + "\n\n")
 	}
@@ -89,22 +89,22 @@ func Summary(results, baseline []Result, header string) string {
 		secs += a.seconds
 		toks += a.tokens
 	}
-	fmt.Fprintf(&b, "**通过 %d / %d**", passed, total)
+	fmt.Fprintf(&b, "**Passed %d / %d**", passed, total)
 	if skipped > 0 {
-		fmt.Fprintf(&b, "（跳过 %d）", skipped)
+		fmt.Fprintf(&b, " (%d skipped)", skipped)
 	}
 	if errs > 0 {
-		fmt.Fprintf(&b, "，⚠️ %d 次运行出错（环境或 API 问题，不计入通过率）", errs)
+		fmt.Fprintf(&b, "; ⚠️ %d runs errored (environment or API problems, not counted in the pass rate)", errs)
 	}
-	fmt.Fprintf(&b, "，诊断总耗时 %.0f 分钟，tokens %d。\n\n", secs/60, toks)
+	fmt.Fprintf(&b, "; diagnosis time %.0f min, %d tokens.\n\n", secs/60, toks)
 
 	var regress, improve []string
-	b.WriteString("| 场景 | 结果 | 判分（均值/10） | 耗时 | tokens | 说明 |\n| --- | --- | --- | --- | --- | --- |\n")
+	b.WriteString("| Scenario | Result | Judge (mean/10) | Time | Tokens | Notes |\n| --- | --- | --- | --- | --- | --- |\n")
 	for _, n := range order {
 		a := cur[n]
-		res := "跳过"
+		res := "skipped"
 		if a.errors > 0 && a.runs == 0 {
-			res = "⚠️ 出错"
+			res = "⚠️ error"
 		}
 		if a.runs > 0 {
 			res = fmt.Sprintf("%d/%d", a.pass, a.runs)
@@ -125,15 +125,15 @@ func Summary(results, baseline []Result, header string) string {
 				switch {
 				case rate < prevRate:
 					regress = append(regress, n)
-					res += fmt.Sprintf("（上次 %d/%d）", p.pass, p.runs)
+					res += fmt.Sprintf(" (was %d/%d)", p.pass, p.runs)
 				case rate > prevRate:
 					improve = append(improve, n)
-					res += fmt.Sprintf("（上次 %d/%d）", p.pass, p.runs)
+					res += fmt.Sprintf(" (was %d/%d)", p.pass, p.runs)
 				}
 				if pv, v := p.judgeAvg(), a.judgeAvg(); pv >= 0 && v >= 0 && v-pv <= -2 {
-					js += fmt.Sprintf("（上次 %.1f）", pv)
+					js += fmt.Sprintf(" (was %.1f)", pv)
 					if rate >= prevRate {
-						regress = append(regress, n+"（判分下降）")
+						regress = append(regress, n+" (judge score dropped)")
 					}
 				}
 			}
@@ -146,21 +146,21 @@ func Summary(results, baseline []Result, header string) string {
 		fmt.Fprintf(&b, "| %s | %s | %s | %.0fs | %d | %s |\n", n, res, js, avgSec, avgTok, strings.ReplaceAll(note, "|", "\\|"))
 	}
 	if base != nil {
-		b.WriteString("\n## 与基线对比\n\n")
+		b.WriteString("\n## Compared with the baseline\n\n")
 		if len(regress) == 0 && len(improve) == 0 {
-			b.WriteString("和基线一致，没有回归。\n")
+			b.WriteString("Same as the baseline: no regressions.\n")
 		}
 		if len(regress) > 0 {
 			sort.Strings(regress)
-			b.WriteString("**回归**：" + strings.Join(regress, "、") + "\n\n")
+			b.WriteString("**Regressions**: " + strings.Join(regress, ", ") + "\n\n")
 		}
 		if len(improve) > 0 {
 			sort.Strings(improve)
-			b.WriteString("改进：" + strings.Join(improve, "、") + "\n")
+			b.WriteString("Improvements: " + strings.Join(improve, ", ") + "\n")
 		}
 	}
 
-	b.WriteString("\n## 每次运行\n\n| 场景 | 次 | 状态 | 关键词 | 期望工具 | 判分 | 轮次/调用 | 报告 | 判分理由 |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
+	b.WriteString("\n## Runs\n\n| Scenario | Run | Status | Keywords | Expected tools | Judge | Turns/calls | Report | Judge note |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
 	for _, r := range results {
 		kw := "-"
 		if len(r.Keywords) > 0 {
@@ -174,7 +174,7 @@ func Summary(results, baseline []Result, header string) string {
 		}
 		tools := "-"
 		if r.Status != "skip" && r.Status != "error" {
-			tools = map[bool]string{true: "ok", false: "未调用"}[r.ToolsOK]
+			tools = map[bool]string{true: "ok", false: "not called"}[r.ToolsOK]
 		}
 		j := "-"
 		if r.Judge >= 0 {

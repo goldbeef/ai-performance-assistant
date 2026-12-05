@@ -1,7 +1,7 @@
-# description: 软中断集中在单核：lo 的 RPS 掩码只指向 CPU0，本机 UDP 流量的收包处理全压在 CPU0 上
-# symptom: 机器 CPU 没跑满，但本机服务之间通信的延迟和抖动明显变大
+# description: Softirqs concentrated on one CPU: lo's RPS mask points only at CPU0, so receive processing for local UDP traffic all lands on CPU0
+# symptom: The host's CPUs are not maxed out, but latency and jitter between local services have gone up noticeably
 # root_cause: /sys/class/net/lo/queues/rx-0/rps_cpus was set to 1, so receive processing (NET_RX softirq) for all loopback traffic is steered to CPU0. Local UDP senders/receivers (python3, ports 19300-19303) generate ~100k packets/s, so CPU0 spends nearly all its time in softirq while the other CPUs are not saturated by interrupts. The report should identify NET_RX softirq concentrated on CPU0 and point at the RPS mask on lo (rps_cpus) as the cause. RPS is already enabled on lo with a one-CPU mask; a report that recommends "enabling RPS" without noticing the existing mask has only found the symptom.
-# expect: softirq|软中断|NET_RX|%soft
+# expect: softirq|NET_RX|%soft
 # expect: CPU ?0|cpu0
 # expect: rps
 # tools: cpu_irq

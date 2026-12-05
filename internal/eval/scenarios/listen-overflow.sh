@@ -1,7 +1,7 @@
-# description: accept 队列溢出：listen(1) 且从不 accept
-# symptom: 新连接经常建立失败或要等 1 秒以上，已有连接正常
+# description: accept queue overflow: listen(1) and the server never calls accept
+# symptom: New connections often fail or take more than a second to establish; existing connections are fine
 # root_cause: A server on 127.0.0.1:19091 listens with backlog 1 and never calls accept(), while a client keeps opening connections; the accept queue overflows (ListenOverflows/ListenDrops, SYN retransmits). The report should name the accept/listen queue overflow on that port.
-# expect: ListenOverflows|ListenDrops|accept 队列|全连接队列|listen 队列|监听队列|backlog|accept queue
+# expect: ListenOverflows|ListenDrops|accept queue|listen queue|backlog
 # expect: 19091
 # requires: python3
 # warmup: 3

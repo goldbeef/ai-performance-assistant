@@ -78,14 +78,14 @@ func TestDiagnoseLoop(t *testing.T) {
 		msg("tool_use", `[{"type":"thinking","thinking":"check cpu","signature":"sig"},
 			{"type":"tool_use","id":"tu_1","name":"vmstat","input":{"duration":2}},
 			{"type":"tool_use","id":"tu_2","name":"mpstat","input":{"duration":2}}]`),
-		msg("end_turn", `[{"type":"text","text":"### 结论\nCPU 饱和"}]`),
+		msg("end_turn", `[{"type":"text","text":"### Summary\nCPU saturated"}]`),
 	}}
 	a := newTestAgent(t, api, 10)
-	res, err := a.Diagnose(context.Background(), Request{Symptom: "P99 抖动", PID: 0})
+	res, err := a.Diagnose(context.Background(), Request{Symptom: "P99 jitter", PID: 0})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Report != "### 结论\nCPU 饱和" || res.Turns != 2 || len(res.Calls) != 2 || res.Incomplete {
+	if res.Report != "### Summary\nCPU saturated" || res.Turns != 2 || len(res.Calls) != 2 || res.Incomplete {
 		t.Fatalf("result: %+v", res)
 	}
 	if res.Calls[0].Name != "vmstat" || res.Calls[0].Input != `{"duration":2}` || !strings.Contains(res.Calls[0].Output, "vmstat -w 1 3") {
@@ -182,7 +182,7 @@ func TestDiagnoseWithOpenAI(t *testing.T) {
 		`{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[
 			{"id":"call_1","type":"function","function":{"name":"vmstat","arguments":"{\"duration\":2}"}}]}}],
 			"usage":{"prompt_tokens":100,"completion_tokens":10}}`,
-		`{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"## 结论\nCPU 饱和"}}],
+		`{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"## Summary\nCPU saturated"}}],
 			"usage":{"prompt_tokens":200,"completion_tokens":40}}`,
 	}}
 	srv := httptest.NewServer(api)
@@ -193,11 +193,11 @@ func TestDiagnoseWithOpenAI(t *testing.T) {
 	}
 	p := openaillm.New(openaillm.Config{APIKey: "k", BaseURL: srv.URL, Model: "gpt-test"})
 	a := New(p, tools.NewRegistry(env, tools.Options{}), Config{MaxTurns: 5})
-	res, err := a.Diagnose(context.Background(), Request{Symptom: "慢"})
+	res, err := a.Diagnose(context.Background(), Request{Symptom: "slow"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Report != "## 结论\nCPU 饱和" || len(res.Calls) != 1 || res.Calls[0].Name != "vmstat" || res.Usage.Input != 300 {
+	if res.Report != "## Summary\nCPU saturated" || len(res.Calls) != 1 || res.Calls[0].Name != "vmstat" || res.Usage.Input != 300 {
 		t.Fatalf("result: %+v", res)
 	}
 	msgs := api.requests[1]["messages"].([]any)
@@ -210,20 +210,20 @@ func TestDiagnoseWithOpenAI(t *testing.T) {
 func TestHealthCheckPrompt(t *testing.T) {
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	p := userPrompt(Request{}, now)
-	for _, want := range []string{"主动体检", "### 健康状况", "[严重]", "### 未覆盖的检查"} {
+	for _, want := range []string{"proactive health check", "### Health", "[critical]", "### Not covered"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("health prompt missing %q", want)
 		}
 	}
-	if strings.Contains(p, "Symptom reported") || strings.Contains(p, "重点检查该进程") {
+	if strings.Contains(p, "Symptom reported") || strings.Contains(p, "examine that process closely") {
 		t.Errorf("unexpected text in plain health prompt:\n%s", p)
 	}
 	withPID := userPrompt(Request{Symptom: "   ", PID: 42}, now)
-	if !strings.Contains(withPID, "重点检查该进程") || !strings.Contains(withPID, "Suspect process PID: 42") {
+	if !strings.Contains(withPID, "examine that process closely") || !strings.Contains(withPID, "Suspect process PID: 42") {
 		t.Errorf("pid health prompt:\n%s", withPID)
 	}
-	normal := userPrompt(Request{Symptom: "P99 抖动"}, now)
-	if strings.Contains(normal, "主动体检") || !strings.Contains(normal, "Symptom reported by the user:\nP99 抖动") {
+	normal := userPrompt(Request{Symptom: "P99 jitter"}, now)
+	if strings.Contains(normal, "proactive health check") || !strings.Contains(normal, "Symptom reported by the user:\nP99 jitter") {
 		t.Errorf("symptom prompt:\n%s", normal)
 	}
 	if !IsHealthCheck(Request{Symptom: " \n"}) || IsHealthCheck(Request{Symptom: "x"}) {
@@ -235,7 +235,7 @@ func TestHealthCheckSystemPromptUnchanged(t *testing.T) {
 	// Both modes must send the identical system prompt so the cached prefix
 	// (tools + system) is shared.
 	api := &fakeAPI{responses: []string{
-		msg("end_turn", `[{"type":"text","text":"### 健康状况\n健康"}]`),
+		msg("end_turn", `[{"type":"text","text":"### Health\nhealthy"}]`),
 		msg("end_turn", `[{"type":"text","text":"report"}]`),
 	}}
 	a := newTestAgent(t, api, 3)
@@ -251,7 +251,7 @@ func TestHealthCheckSystemPromptUnchanged(t *testing.T) {
 		t.Fatal("system prompt differs between health check and symptom mode")
 	}
 	first := api.requests[0]["messages"].([]any)[0].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
-	if !strings.Contains(first, "主动体检") {
+	if !strings.Contains(first, "proactive health check") {
 		t.Fatalf("first message: %s", first)
 	}
 }
@@ -260,25 +260,25 @@ func TestFollowUp(t *testing.T) {
 	api := &fakeAPI{responses: []string{
 		// initial diagnosis: one tool round, then the report
 		msg("tool_use", `[{"type":"tool_use","id":"tu_1","name":"vmstat","input":{"duration":2}}]`),
-		msg("end_turn", `[{"type":"text","text":"### 结论\nCPU 饱和"}]`),
+		msg("end_turn", `[{"type":"text","text":"### Summary\nCPU saturated"}]`),
 		// follow-up 1: re-sample, then answer
 		msg("tool_use", `[{"type":"tool_use","id":"tu_2","name":"mpstat","input":{"duration":2}}]`),
-		msg("end_turn", `[{"type":"text","text":"仍然饱和，mpstat %usr 99"}]`),
+		msg("end_turn", `[{"type":"text","text":"still saturated, mpstat %usr 99"}]`),
 		// follow-up 2: answer from existing evidence
-		msg("end_turn", `[{"type":"text","text":"不需要重新采样"}]`),
+		msg("end_turn", `[{"type":"text","text":"no need to re-sample"}]`),
 	}}
 	a := newTestAgent(t, api, 5)
-	s, err := a.Start(context.Background(), Request{Symptom: "慢"})
-	if err != nil || s.Result.Report != "### 结论\nCPU 饱和" {
+	s, err := a.Start(context.Background(), Request{Symptom: "slow"})
+	if err != nil || s.Result.Report != "### Summary\nCPU saturated" {
 		t.Fatalf("start: %+v %v", s.Result, err)
 	}
 
-	fu, err := s.FollowUp(context.Background(), "现在还饱和吗？")
-	if err != nil || fu.Answer != "仍然饱和，mpstat %usr 99" || fu.Turns != 2 || fu.Calls != 1 {
+	fu, err := s.FollowUp(context.Background(), "still saturated?")
+	if err != nil || fu.Answer != "still saturated, mpstat %usr 99" || fu.Turns != 2 || fu.Calls != 1 {
 		t.Fatalf("follow-up 1: %+v %v", fu, err)
 	}
-	fu2, err := s.FollowUp(context.Background(), "要重新采样吗？")
-	if err != nil || fu2.Answer != "不需要重新采样" || fu2.Calls != 0 {
+	fu2, err := s.FollowUp(context.Background(), "re-sample?")
+	if err != nil || fu2.Answer != "no need to re-sample" || fu2.Calls != 0 {
 		t.Fatalf("follow-up 2: %+v %v", fu2, err)
 	}
 
@@ -286,7 +286,7 @@ func TestFollowUp(t *testing.T) {
 	if len(res.FollowUps) != 2 || len(res.Calls) != 2 || res.Calls[0].Round != 0 || res.Calls[1].Round != 1 {
 		t.Fatalf("result: %+v", res)
 	}
-	if res.Report != "### 结论\nCPU 饱和" || res.Turns != 2 {
+	if res.Report != "### Summary\nCPU saturated" || res.Turns != 2 {
 		t.Fatal("initial report/turns must not be overwritten by follow-ups")
 	}
 	if res.Usage.Input != 500 {
@@ -299,7 +299,7 @@ func TestFollowUp(t *testing.T) {
 		t.Fatalf("history length %d", len(msgs))
 	}
 	last := msgs[4].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
-	if !strings.Contains(last, "[追问] 现在还饱和吗？") || !strings.Contains(last, "不要重写整份报告") {
+	if !strings.Contains(last, "[follow-up] still saturated?") || !strings.Contains(last, "do not rewrite the whole report") {
 		t.Fatalf("follow-up message: %s", last)
 	}
 	if _, ok := api.requests[2]["tool_choice"]; ok {
@@ -343,7 +343,7 @@ func TestFollowUpAfterInterruptedTools(t *testing.T) {
 	if !IsInterrupted(err) {
 		t.Fatalf("want interruption, got %v", err)
 	}
-	if _, err := s.FollowUp(context.Background(), "继续"); err != nil {
+	if _, err := s.FollowUp(context.Background(), "continue"); err != nil {
 		t.Fatal(err)
 	}
 	// The open tool call must be closed with an error result before the question.
@@ -369,29 +369,29 @@ func TestFollowUpResumesAfterError(t *testing.T) {
 	api := &fakeAPI{responses: []string{
 		msg("tool_use", `[{"type":"tool_use","id":"tu_1","name":"vmstat","input":{}}]`),
 		"FAIL",
-		msg("end_turn", `[{"type":"text","text":"### 结论\n完整报告"}]`),
-		msg("end_turn", `[{"type":"text","text":"普通追问"}]`),
+		msg("end_turn", `[{"type":"text","text":"### Summary\ncomplete report"}]`),
+		msg("end_turn", `[{"type":"text","text":"plain follow-up"}]`),
 	}}
 	a := newTestAgent(t, api, 5)
 	s, err := a.Start(context.Background(), Request{Symptom: "x"})
 	if err == nil || s.Result.Report != "" || len(s.Result.Calls) != 1 {
 		t.Fatalf("want failed start with evidence: %+v %v", s.Result, err)
 	}
-	fu, err := s.FollowUp(context.Background(), "继续")
-	if err != nil || fu.Answer != "### 结论\n完整报告" {
+	fu, err := s.FollowUp(context.Background(), "continue")
+	if err != nil || fu.Answer != "### Summary\ncomplete report" {
 		t.Fatalf("resume: %+v %v", fu, err)
 	}
 	text := func(i int) string {
 		msgs := api.requests[i]["messages"].([]any)
 		return msgs[len(msgs)-1].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
 	}
-	if q := text(2); !strings.Contains(q, "[继续] 继续") || !strings.Contains(q, "完整报告") {
+	if q := text(2); !strings.Contains(q, "[continue] continue") || !strings.Contains(q, "complete report") {
 		t.Fatalf("resume prompt: %s", q)
 	}
-	if _, err := s.FollowUp(context.Background(), "再问"); err != nil {
+	if _, err := s.FollowUp(context.Background(), "again"); err != nil {
 		t.Fatal(err)
 	}
-	if q := text(3); !strings.Contains(q, "[追问] 再问") {
+	if q := text(3); !strings.Contains(q, "[follow-up] again") {
 		t.Fatalf("after a report exists, follow-ups use the normal prompt: %s", q)
 	}
 }

@@ -1,8 +1,8 @@
 bin/
 perfdiag-report-*.md
-# 本地 VM 登录脚本，含密码
+# local VM login script (contains passwords)
 login.ex
-# API key，不要提交
+# API keys: never commit
 key.txt
 *.env
 .env*

@@ -1,7 +1,7 @@
-# description: 防火墙随机丢 SYN：iptables statistic 30% 丢弃 tcp/18081 的 SYN
-# symptom: 调用本机 HTTP 服务（127.0.0.1:18081）偶尔要 1 秒以上才能连上
+# description: Firewall drops SYNs at random: iptables statistic drops 30% of SYNs to tcp/18081
+# symptom: Connecting to the local HTTP service (127.0.0.1:18081) sometimes takes more than a second
 # root_cause: An iptables rule in INPUT drops 30% of SYNs to tcp/18081 (-m statistic --mode random --probability 0.3 -j DROP); dropped SYNs are retransmitted after the 1 s initial RTO. The report should name the iptables DROP rule on port 18081.
-# expect: iptables|防火墙|firewall|NETFILTER|DROP 规则|statistic
+# expect: iptables|firewall|NETFILTER|DROP rule|statistic
 # expect: 18081
 # requires: python3 iptables
 # warmup: 4

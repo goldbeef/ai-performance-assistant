@@ -52,14 +52,14 @@ func TestParseErrors(t *testing.T) {
 			t.Errorf("%s: want error", name)
 		}
 	}
-	sc, err := Parse("x", "# symptom: 往 {dead_ip} 发 {pid}\n# pid: foo\n"+ok)
+	sc, err := Parse("x", "# symptom: send to {dead_ip} from {pid}\n# pid: foo\n"+ok)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Join(sc.Placeholders(), ","); got != "dead_ip,pid" {
 		t.Errorf("placeholders = %s", got)
 	}
-	if got := Fill(sc.Symptom, map[string]string{"dead_ip": "10.0.0.250", "pid": "42"}); got != "往 10.0.0.250 发 42" {
+	if got := Fill(sc.Symptom, map[string]string{"dead_ip": "10.0.0.250", "pid": "42"}); got != "send to 10.0.0.250 from 42" {
 		t.Errorf("Fill = %s", got)
 	}
 }
@@ -90,9 +90,9 @@ func TestRun(t *testing.T) {
 	child := filepath.Join(work, "child-alive")
 	scs := fstest.MapFS{
 		"good.sh": {Data: []byte(`# description: d
-# symptom: 往 {target} 发日志收不到
+# symptom: logs sent to {target} never arrive
 # root_cause: neighbour {target} does not answer ARP
-# expect: ARP|邻居
+# expect: ARP|neighbour
 # expect: NEIGH_FAILED
 # tools: drop_reasons
 # warmup: 0
@@ -122,12 +122,12 @@ teardown() { echo never >> ` + marker + `; }
 		gotReq = append(gotReq, req)
 		now := time.Now()
 		return &agent.Result{
-			Report: "### 结论\nARP 解析失败：NEIGH_FAILED 44/s", Turns: 2, Started: now, Finished: now.Add(time.Minute),
+			Report: "### Summary\nARP resolution failed: NEIGH_FAILED 44/s", Turns: 2, Started: now, Finished: now.Add(time.Minute),
 			Calls: []agent.ToolCall{{Name: "net_drops"}, {Name: "drop_reasons"}, {Name: "net_drops"}},
 			Usage: agent.Usage{Input: 1000, Output: 200},
 		}, nil
 	}
-	judge := &fakeJudge{text: "好的：\n```json\n{\"score\": 9, \"verdict\": \"correct\", \"reason\": \"names ARP\"}\n```"}
+	judge := &fakeJudge{text: "Sure:\n```json\n{\"score\": 9, \"verdict\": \"correct\", \"reason\": \"names ARP\"}\n```"}
 	out := filepath.Join(work, "out")
 	var starts []time.Time
 	res, err := Run(context.Background(), Config{OutDir: out, Timeout: time.Minute, Diagnose: diag, Judge: judge,
@@ -146,7 +146,7 @@ teardown() { echo never >> ` + marker + `; }
 	if good.Status != "pass" || good.Judge != 9 || !good.ToolsOK || good.Tokens != 1200 || strings.Join(good.Tools, ",") != "net_drops,drop_reasons" {
 		t.Errorf("good: %+v", good)
 	}
-	if len(gotReq) != 1 || gotReq[0].Symptom != "往 10.0.0.250 发日志收不到" {
+	if len(gotReq) != 1 || gotReq[0].Symptom != "logs sent to 10.0.0.250 never arrive" {
 		t.Errorf("diagnose requests: %+v", gotReq)
 	}
 	if len(judge.seen) != 1 || !strings.Contains(judge.seen[0], "neighbour 10.0.0.250 does not answer ARP") {
@@ -180,8 +180,8 @@ teardown() { echo never >> ` + marker + `; }
 }
 
 func TestScoring(t *testing.T) {
-	sc, _ := Parse("s", "# root_cause: x\n# expect: conntrack\n# expect: table full|表满\n# tools: net_drops|drop_reasons\nsetup() { :; }\nteardown() { :; }\n")
-	ar := &agent.Result{Report: "Conntrack 表满了", Calls: []agent.ToolCall{{Name: "vmstat"}}}
+	sc, _ := Parse("s", "# root_cause: x\n# expect: conntrack\n# expect: table full|is full\n# tools: net_drops|drop_reasons\nsetup() { :; }\nteardown() { :; }\n")
+	ar := &agent.Result{Report: "Conntrack table full", Calls: []agent.ToolCall{{Name: "vmstat"}}}
 	var r Result
 	score(&r, sc, ar)
 	if !r.Keywords[0] || !r.Keywords[1] || r.ToolsOK {
@@ -193,11 +193,11 @@ func TestScoring(t *testing.T) {
 		t.Errorf("finish: %+v", r)
 	}
 
-	ar.Report = "只提到 conntrack"
+	ar.Report = "only mentions conntrack"
 	r = Result{Judge: -1}
 	score(&r, sc, ar)
 	finish(&r, nil, false)
-	if r.Status != "fail" || !strings.Contains(r.Reason, "missing keywords: table full|表满") {
+	if r.Status != "fail" || !strings.Contains(r.Reason, "missing keywords: table full|is full") {
 		t.Errorf("missing keyword: %+v", r)
 	}
 
@@ -222,12 +222,12 @@ func TestSummaryBaseline(t *testing.T) {
 	}
 	s := Summary(cur, base, "hdr")
 	for _, want := range []string{
-		"**通过 2 / 3**（跳过 1）",
-		"| a | ❌ 0/1（上次 1/1） | 4.0（上次 9.0）",
-		"| b | ✅ 1/1（上次 0/1） |",
-		"**回归**：a、c（判分下降）",
-		"改进：b",
-		"| d | 跳过 |",
+		"**Passed 2 / 3** (1 skipped)",
+		"| a | ❌ 0/1 (was 1/1) | 4.0 (was 9.0)",
+		"| b | ✅ 1/1 (was 0/1) |",
+		"**Regressions**: a, c (judge score dropped)",
+		"Improvements: b",
+		"| d | skipped |",
 		"[a-1.md](a-1.md)",
 	} {
 		if !strings.Contains(s, want) {
@@ -286,7 +286,7 @@ func TestRunAbortsOnAPIErrors(t *testing.T) {
 		t.Errorf("calls=%d results=%+v", calls, res)
 	}
 	s := Summary(res, []Result{{Scenario: "a", Run: 1, Status: "pass", Judge: 9}}, "")
-	if !strings.Contains(s, "⚠️ 2 次运行出错") || !strings.Contains(s, "| a | ⚠️ 出错 |") || strings.Contains(s, "**回归**") {
+	if !strings.Contains(s, "⚠️ 2 runs errored") || !strings.Contains(s, "| a | ⚠️ error |") || strings.Contains(s, "**Regressions**") {
 		t.Errorf("errors must not count as failures or regressions:\n%s", s)
 	}
 	if len(Regressions(res, []Result{{Scenario: "a", Run: 1, Status: "pass"}})) != 0 {

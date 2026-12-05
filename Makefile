@@ -7,7 +7,7 @@ LDFLAGS := -s -w -X main.version=$(VERSION)
 build:
 	go build -ldflags '$(LDFLAGS)' -o $(BIN) ./cmd/perfdiag
 
-# eBPF 只能在 Linux 上运行：交叉编译后拷到 Linux 虚拟机 / 云主机
+# eBPF only runs on Linux: cross-compile, then copy to a Linux VM or cloud host
 linux:
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags '$(LDFLAGS)' -o bin/perfdiag-linux-amd64 ./cmd/perfdiag
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags '$(LDFLAGS)' -o bin/perfdiag-linux-arm64 ./cmd/perfdiag

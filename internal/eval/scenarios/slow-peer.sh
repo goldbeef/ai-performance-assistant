@@ -1,7 +1,7 @@
-# description: 单个服务延迟：只给发往 127.0.0.1:19100 的包加 30ms，19200 正常
-# symptom: 网关调用订单服务（127.0.0.1:19100）每次都慢几十毫秒，调用户服务（127.0.0.1:19200）很快，两个服务都在这台机器上，CPU 很空闲
+# description: One slow service: 30ms added only to packets for 127.0.0.1:19100; 19200 is normal
+# symptom: The gateway's calls to the order service (127.0.0.1:19100) are always tens of milliseconds slow, while calls to the user service (127.0.0.1:19200) are fast; both services run on this host and the CPU is idle
 # root_cause: A prio qdisc on lo with a u32 filter sends packets to dport 19100 into a netem band adding 30 ms; only the orders service path has ~30 ms RTT while 19200 stays sub-millisecond. The report should name the netem delay applied to port 19100 (tc filter/qdisc on lo).
-# expect: netem|tc |qdisc|u32|过滤器
+# expect: netem|tc |qdisc|u32|filter
 # expect: 19100
 # tools: tcp_conn|net_drops
 # requires: python3 tc

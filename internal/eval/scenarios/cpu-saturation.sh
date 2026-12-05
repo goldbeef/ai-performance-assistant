@@ -1,7 +1,7 @@
-# description: CPU 饱和：stress-ng 进程数是核数的 2 倍
-# symptom: API 服务 P99 从 20ms 涨到 500ms，机器负载很高
+# description: CPU saturation: twice as many stress-ng workers as CPUs
+# symptom: API service P99 went from 20ms to 500ms and the host load is very high
 # root_cause: stress-ng runs 2x nproc CPU-bound workers; the CPU is saturated and the run queue exceeds the core count. The report should name CPU saturation and stress-ng as the consumer.
-# expect: CPU 饱和|CPU 打满|CPU 被占满|run queue|运行队列|runqlat|saturat
+# expect: saturat|CPU-bound|run ?queue|runqlat|100% (busy|utili[sz])
 # expect: stress-ng
 # requires: stress-ng
 # warmup: 5

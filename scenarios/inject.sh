@@ -4,35 +4,35 @@
 # cleans up. Run perfdiag in another terminal while it is active.
 #
 #   sudo scenarios/inject.sh cpu-saturation 300
-#   sudo -E bin/perfdiag "服务响应变慢" -o report.md
+#   sudo -E bin/perfdiag "the service has become slow" -o report.md
 set -euo pipefail
 
 name=${1:-}
 dur=${2:-300}
 ncpu=$(nproc)
 
-need() { command -v "$1" >/dev/null || { echo "需要安装 $1" >&2; exit 1; }; }
+need() { command -v "$1" >/dev/null || { echo "please install $1" >&2; exit 1; }; }
 
 case "$name" in
 cpu-saturation)
-  # 期望诊断：CPU 饱和，run queue > nproc，runqlat 长尾，cpu_profile 热点在 stress-ng
+  # expected diagnosis: CPU saturation, run queue > nproc, runqlat long tail, cpu_profile hot spots in stress-ng
   need stress-ng
   stress-ng --cpu $((ncpu * 2)) --timeout "${dur}s"
   ;;
 cgroup-throttle)
-  # 期望诊断：cgroup CPU quota 太低，nr_throttled 持续增长，宿主机 CPU 并不忙
+  # expected diagnosis: cgroup CPU quota too low, nr_throttled keeps growing, host CPUs not busy
   need stress-ng
   need systemd-run
   systemd-run --scope -p CPUQuota=50% --unit=perfdiag-throttle \
     stress-ng --cpu 2 --timeout "${dur}s"
   ;;
 memory-pressure)
-  # 期望诊断：内存压力，PSI memory some/full 升高，可能 swap 或 kswapd 繁忙
+  # expected diagnosis: memory pressure, PSI memory some/full rising, possibly swapping or a busy kswapd
   need stress-ng
   stress-ng --vm 2 --vm-bytes 90% --vm-keep --timeout "${dur}s"
   ;;
 io-latency)
-  # 期望诊断：磁盘饱和，iostat await / aqu-sz 高，biolatency 长尾，iowait 升高
+  # expected diagnosis: disk saturation, high iostat await / aqu-sz, biolatency long tail, rising iowait
   need fio
   dir=$(mktemp -d /var/tmp/perfdiag-io.XXXX)
   trap 'rm -rf "$dir"' EXIT
@@ -41,21 +41,21 @@ io-latency)
     --group_reporting >/dev/null
   ;;
 net-loss)
-  # 期望诊断：网络丢包，tcp_retrans 出现大量重传，sar ETCP retrans/s 升高
+  # expected diagnosis: packet loss, many retransmits in tcp_retrans, rising sar ETCP retrans/s
   need tc
   iface=${IFACE:-lo}
   tc qdisc add dev "$iface" root netem loss 5% delay 20ms
   trap 'tc qdisc del dev "$iface" root netem 2>/dev/null || true' EXIT
-  echo "已在 $iface 注入 5% 丢包 + 20ms 延迟。请自行制造流量（例如 iperf3 或 curl 循环）。"
+  echo "Injected 5% loss + 20ms delay on $iface. Generate traffic yourself (e.g. iperf3 or a curl loop)."
   sleep "$dur"
   ;;
 syscall-storm)
-  # 期望诊断：%sys 高，syscall_count 显示单个进程海量 syscall，context switch 激增
+  # expected diagnosis: high %sys, syscall_count shows one process making a huge number of syscalls, context switches surge
   need stress-ng
   stress-ng --switch "$ncpu" --timeout "${dur}s"
   ;;
 *)
-  echo "用法: $0 {cpu-saturation|cgroup-throttle|memory-pressure|io-latency|net-loss|syscall-storm} [秒]" >&2
+  echo "usage: $0 {cpu-saturation|cgroup-throttle|memory-pressure|io-latency|net-loss|syscall-storm} [seconds]" >&2
   exit 2
   ;;
 esac

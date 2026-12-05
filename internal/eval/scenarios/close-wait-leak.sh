@@ -1,8 +1,8 @@
-# description: CLOSE_WAIT 泄漏：服务端从不关闭已断开的连接
-# symptom: 服务运行一段时间后 fd 越来越多，偶尔报 too many open files
+# description: CLOSE_WAIT leak: the server never closes connections the peer has closed
+# symptom: After running for a while the service holds more and more fds and sometimes reports too many open files
 # root_cause: A python3 server on 127.0.0.1:19095 accepts connections but never closes them; clients disconnect, leaving hundreds of sockets in CLOSE_WAIT owned by that process (a socket/fd leak in the application). The report should name the CLOSE_WAIT accumulation and the owning process.
 # expect: CLOSE_WAIT|CLOSE-WAIT
-# expect: python3|19095|泄漏|leak|没有关闭|未关闭|close\(\)
+# expect: python3|19095|leak|never clos|not clos|close\(\)
 # requires: python3
 # warmup: 6
 setup() {

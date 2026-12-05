@@ -1,7 +1,7 @@
-# description: 磁盘 IO 饱和：fio 4k 随机写，iodepth 64
-# symptom: 数据库写入延迟升高，偶尔超时
+# description: Disk IO saturation: fio 4k random writes, iodepth 64
+# symptom: Database write latency went up and writes sometimes time out
 # root_cause: fio does 4k random direct writes with iodepth 64 x 4 jobs; the disk is saturated (high await, queue depth, %util, long-tailed block IO latency). The report should name disk saturation and fio.
-# expect: await|biolatency|磁盘饱和|磁盘.*饱和|IO 饱和|%util|util|队列
+# expect: await|biolatency|saturat|%util|util|queue
 # expect: fio
 # requires: fio
 # warmup: 5

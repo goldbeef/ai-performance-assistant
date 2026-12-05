@@ -30,73 +30,73 @@ func Render(m Meta, r *agent.Result) string {
 	var b strings.Builder
 	health := strings.TrimSpace(m.Symptom) == "" && m.Trigger == ""
 	if m.Trigger != "" {
-		b.WriteString("# 性能诊断报告（监控触发）\n\n")
+		b.WriteString("# Performance Diagnosis Report (watch-triggered)\n\n")
 	} else if health {
-		b.WriteString("# 性能体检报告\n\n")
+		b.WriteString("# Performance Health Check Report\n\n")
 	} else {
-		b.WriteString("# 性能诊断报告\n\n")
+		b.WriteString("# Performance Diagnosis Report\n\n")
 	}
-	fmt.Fprintf(&b, "| 项 | 值 |\n| --- | --- |\n")
-	fmt.Fprintf(&b, "| 时间 | %s |\n", r.Started.Format("2006-01-02 15:04:05 MST"))
+	fmt.Fprintf(&b, "| Item | Value |\n| --- | --- |\n")
+	fmt.Fprintf(&b, "| Time | %s |\n", r.Started.Format("2006-01-02 15:04:05 MST"))
 	if m.Host != "" {
-		fmt.Fprintf(&b, "| 主机 | %s |\n", m.Host)
+		fmt.Fprintf(&b, "| Host | %s |\n", m.Host)
 	}
 	if m.Kernel != "" {
-		fmt.Fprintf(&b, "| 内核 | %s |\n", m.Kernel)
+		fmt.Fprintf(&b, "| Kernel | %s |\n", m.Kernel)
 	}
 	if m.Trigger != "" {
-		fmt.Fprintf(&b, "| 触发 | %s %s |\n", m.TriggerAt.Format("15:04:05"), cell(m.Trigger))
+		fmt.Fprintf(&b, "| Trigger | %s %s |\n", m.TriggerAt.Format("15:04:05"), cell(m.Trigger))
 	}
 	if health {
-		b.WriteString("| 模式 | 体检（未提供现象描述） |\n")
+		b.WriteString("| Mode | health check (no symptom given) |\n")
 	} else if strings.TrimSpace(m.Symptom) != "" {
-		fmt.Fprintf(&b, "| 现象 | %s |\n", cell(m.Symptom))
+		fmt.Fprintf(&b, "| Symptom | %s |\n", cell(m.Symptom))
 	}
 	if m.PID > 0 {
-		fmt.Fprintf(&b, "| 目标 PID | %d |\n", m.PID)
+		fmt.Fprintf(&b, "| Target PID | %d |\n", m.PID)
 	}
-	fmt.Fprintf(&b, "| 模型 | %s |\n", m.Model)
+	fmt.Fprintf(&b, "| Model | %s |\n", m.Model)
 	initialCalls := 0
 	for _, c := range r.Calls {
 		if c.Round == 0 {
 			initialCalls++
 		}
 	}
-	fmt.Fprintf(&b, "| 轮次 / 工具调用 | %d / %d |\n", r.Turns, initialCalls)
+	fmt.Fprintf(&b, "| Turns / tool calls | %d / %d |\n", r.Turns, initialCalls)
 	if len(r.FollowUps) > 0 {
 		turns := 0
 		for _, f := range r.FollowUps {
 			turns += f.Turns
 		}
-		fmt.Fprintf(&b, "| 追问 | %d 次（%d 轮，%d 次工具调用） |\n", len(r.FollowUps), turns, len(r.Calls)-initialCalls)
+		fmt.Fprintf(&b, "| Follow-ups | %d (%d turns, %d tool calls) |\n", len(r.FollowUps), turns, len(r.Calls)-initialCalls)
 	}
-	fmt.Fprintf(&b, "| 耗时 | %s |\n", r.Finished.Sub(r.Started).Round(time.Second))
-	fmt.Fprintf(&b, "| Tokens（输入 / 输出 / 缓存读） | %d / %d / %d |\n", r.Usage.Input, r.Usage.Output, r.Usage.CacheRead)
+	fmt.Fprintf(&b, "| Duration | %s |\n", r.Finished.Sub(r.Started).Round(time.Second))
+	fmt.Fprintf(&b, "| Tokens (input / output / cache read) | %d / %d / %d |\n", r.Usage.Input, r.Usage.Output, r.Usage.CacheRead)
 	b.WriteString("\n")
 
 	if m.TimelineBefore != "" {
-		b.WriteString("## 触发前的逐秒时间线\n\n")
+		b.WriteString("## Per-second timeline before the trigger\n\n")
 		b.WriteString(fence(m.TimelineBefore))
-		b.WriteString("\n## 诊断\n\n")
+		b.WriteString("\n## Diagnosis\n\n")
 	}
 	if r.Incomplete {
-		b.WriteString("> ⚠️ 诊断未正常结束（输出上限或轮次预算耗尽），以下结论可能不完整。\n\n")
+		b.WriteString("> ⚠️ The diagnosis did not finish normally (output limit or turn budget reached); the conclusions below may be incomplete.\n\n")
 	}
 	if strings.TrimSpace(r.Report) == "" {
-		b.WriteString("_模型没有给出报告。_\n")
+		b.WriteString("_The model did not produce a report._\n")
 	} else {
 		b.WriteString(r.Report)
 		b.WriteString("\n")
 	}
 
 	for i, f := range r.FollowUps {
-		fmt.Fprintf(&b, "\n---\n\n## 追问 %d：%s\n\n", i+1, cell(f.Question))
-		fmt.Fprintf(&b, "_%s，%d 轮，%d 次工具调用，耗时 %s_\n\n",
+		fmt.Fprintf(&b, "\n---\n\n## Follow-up %d: %s\n\n", i+1, cell(f.Question))
+		fmt.Fprintf(&b, "_%s, %d turns, %d tool calls, took %s_\n\n",
 			f.Started.Format("15:04:05"), f.Turns, f.Calls, f.Finished.Sub(f.Started).Round(time.Second))
 		if f.Err != "" {
-			fmt.Fprintf(&b, "> ⚠️ 追问未完成：%s\n\n", cell(f.Err))
+			fmt.Fprintf(&b, "> ⚠️ Follow-up did not finish: %s\n\n", cell(f.Err))
 		} else if f.Incomplete {
-			b.WriteString("> ⚠️ 回答可能不完整（输出上限或轮次预算耗尽）。\n\n")
+			b.WriteString("> ⚠️ The answer may be incomplete (output limit or turn budget reached).\n\n")
 		}
 		if strings.TrimSpace(f.Answer) != "" {
 			b.WriteString(f.Answer + "\n")
@@ -104,13 +104,13 @@ func Render(m Meta, r *agent.Result) string {
 	}
 
 	if m.TimelineAfter != "" {
-		b.WriteString("\n---\n\n## 触发后的逐秒时间线\n\n诊断期间继续采样，可以看出异常是否已经恢复。\n\n")
+		b.WriteString("\n---\n\n## Per-second timeline after the trigger\n\nSampling continued during the diagnosis, showing whether the anomaly cleared.\n\n")
 		b.WriteString(fence(m.TimelineAfter))
 	}
 
 	if len(r.Calls) > 0 {
-		b.WriteString("\n---\n\n## 附录：工具调用记录\n\n")
-		b.WriteString("| # | 阶段 | 轮次 | 工具 | 参数 | 耗时 | 状态 |\n| --- | --- | --- | --- | --- | --- | --- |\n")
+		b.WriteString("\n---\n\n## Appendix: tool calls\n\n")
+		b.WriteString("| # | Phase | Turn | Tool | Input | Duration | Status |\n| --- | --- | --- | --- | --- | --- | --- |\n")
 		for i, c := range r.Calls {
 			status := "ok"
 			if c.IsError {
@@ -128,9 +128,9 @@ func Render(m Meta, r *agent.Result) string {
 
 func phase(round int) string {
 	if round == 0 {
-		return "诊断"
+		return "diagnosis"
 	}
-	return fmt.Sprintf("追问 %d", round)
+	return fmt.Sprintf("follow-up %d", round)
 }
 
 func cell(s string) string {

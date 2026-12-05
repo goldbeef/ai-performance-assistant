@@ -1,8 +1,8 @@
-# description: conntrack 表满：nf_conntrack_max=256，大量新 UDP 流
-# symptom: 机器上新建的连接时好时坏，有的请求直接失败，dmesg 里好像有报错
+# description: conntrack table full: nf_conntrack_max=256 with many new UDP flows
+# symptom: New connections on this host work sometimes and fail other times, some requests fail outright, and dmesg seems to show errors
 # root_cause: nf_conntrack_max was lowered to 256 while a client creates many new UDP flows; the conntrack table is full and new flows are dropped ("nf_conntrack: table full, dropping packet", conntrack drop/early_drop). The report should name the full conntrack table / nf_conntrack_max.
 # expect: conntrack
-# expect: table full|表满|已满|满了|nf_conntrack_max|上限
+# expect: table full|is full|nf_conntrack_max|exhaust|limit
 # requires: python3 iptables
 # warmup: 4
 # Only loopback traffic is tracked during the scenario: with the table full,

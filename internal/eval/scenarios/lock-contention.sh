@@ -1,7 +1,7 @@
-# description: 锁竞争：Python 16 个线程抢一把锁，持锁时 sleep
-# symptom: Python 服务（PID {pid}）请求延迟很高，但 CPU 使用率很低
+# description: Lock contention: 16 Python threads fight over one lock and sleep while holding it
+# symptom: The Python service (PID {pid}) has very high request latency, but its CPU usage is low
 # root_cause: 16 Python threads serialise on one threading.Lock and sleep 20ms while holding it, so requests queue on the lock; CPU is idle. The report should identify lock contention (threads blocked on a lock/futex) in that process; naming sleep-while-holding-the-lock is best.
-# expect: 锁|lock|futex
+# expect: lock|futex|mutex
 # tools: offcpu_profile|syscall_count|process_info
 # pid: pd_eval_lockconvoy
 # requires: python3

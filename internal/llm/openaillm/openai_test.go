@@ -76,7 +76,7 @@ func TestConversationWireFormat(t *testing.T) {
 			{"id":"call_1","type":"function","function":{"name":"vmstat","arguments":"{\"duration\":2}"}},
 			{"id":"call_2","type":"function","function":{"name":"process_info","arguments":""}}]}}],
 			"usage":{"prompt_tokens":100,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":64}}}`),
-		ok(`{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"## 结论\nCPU 饱和"}}],"usage":{"prompt_tokens":150,"completion_tokens":30}}`),
+		ok(`{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"## Summary\nCPU saturated"}}],"usage":{"prompt_tokens":150,"completion_tokens":30}}`),
 	}}
 	p := newProvider(t, api, "high")
 	conv := p.Start("SYS", "USER", spec)
@@ -100,7 +100,7 @@ func TestConversationWireFormat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if t2.Text != "## 结论\nCPU 饱和" || len(t2.ToolCalls) != 0 {
+	if t2.Text != "## Summary\nCPU saturated" || len(t2.ToolCalls) != 0 {
 		t.Fatalf("final turn: %+v", t2)
 	}
 
