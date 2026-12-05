@@ -542,3 +542,27 @@ func TestLongWindowLimit(t *testing.T) {
 		t.Errorf("max-duration 200: %v", err)
 	}
 }
+
+// Healthy TCP traffic (OutSegs growing every second) must not count as drop
+// seconds: lightCounters also returns outsegs for perfdiag watch. With one
+// real burst the pattern must stay "bursty", not "continuous".
+func TestNetDropsTimelineTrafficIsNotDrops(t *testing.T) {
+	f := newNetFixture(t)
+	f.proto(0, 0, 0, 0, 0, 0, 0, 0)
+	var pkts, out, udp int64
+	got := f.runEach(20, func(i int) {
+		pkts += 1000
+		out += 1000
+		if i == 5 {
+			udp += 300
+		}
+		f.proto(pkts, out, 0, 0, udp, 0, 0, 0)
+	})
+	wantAll(t, got, "Pattern: drops in 1 of 20 seconds (bursty).")
+	if strings.Contains(got, "outsegs") {
+		t.Errorf("outsegs shown as a drop category:\n%s", got)
+	}
+	if c := NetDropCounters(f.env); c["outsegs"] != out {
+		t.Errorf("NetDropCounters outsegs = %d, want %d", c["outsegs"], out)
+	}
+}

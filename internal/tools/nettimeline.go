@@ -66,6 +66,7 @@ func lightCounters(e *Env, ifaces []ifaceInfo) map[string]int64 {
 	c["tcpmem"] = snmp["TcpExt.TCPBacklogDrop"] + snmp["TcpExt.TCPRcvQDrop"] + snmp["TcpExt.RcvPruned"] + snmp["TcpExt.OfoPruned"] + snmp["TcpExt.TCPZeroWindowDrop"]
 	c["ipdisc"] = snmp["Ip.InDiscards"] + snmp["Ip.OutDiscards"]
 	c["retrans"] = snmp["Tcp.RetransSegs"]
+	c["outsegs"] = snmp["Tcp.OutSegs"]
 	if data, err := os.ReadFile(filepath.Join(e.ProcRoot, "net", "stat", "nf_conntrack")); err == nil {
 		ct := parseConntrackProcStat(string(data))
 		c["conntrack"] = ct["drop"] + ct["early_drop"] + ct["insert_failed"]
@@ -89,9 +90,11 @@ func sampleTimeline(ctx context.Context, e *Env, ifaces []ifaceInfo, seconds int
 		}
 		cur := lightCounters(e, ifaces)
 		t := tick{at: time.Now(), d: map[string]int64{}}
-		for k, v := range cur {
-			if dv := v - prev[k]; dv > 0 {
-				t.d[k] = dv
+		// Only the timeline categories: lightCounters also returns helper
+		// counters (outsegs, for perfdiag watch) that are not drops.
+		for _, c := range timelineCats {
+			if dv := cur[c.key] - prev[c.key]; dv > 0 {
+				t.d[c.key] = dv
 			}
 		}
 		ticks = append(ticks, t)
@@ -232,4 +235,12 @@ func readUptime(procRoot string) float64 {
 	}
 	v, _ := strconv.ParseFloat(f[0], 64)
 	return v
+}
+
+// NetDropCounters returns the cumulative per-category drop counters used by
+// the net_drops timeline ("nic", "backlog", "udp", "listen", "tcpmem",
+// "conntrack", "ipdisc", "retrans", "outsegs"). It is cheap (file reads
+// only) and meant to be called every second by perfdiag watch.
+func NetDropCounters(e *Env) map[string]int64 {
+	return lightCounters(e, listIfaces(e.SysRoot))
 }

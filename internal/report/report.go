@@ -16,6 +16,11 @@ type Meta struct {
 	Model   string
 	Symptom string
 	PID     int
+	// Set when perfdiag watch started the diagnosis.
+	Trigger        string // one-line event description
+	TriggerAt      time.Time
+	TimelineBefore string // per-second samples before the trigger
+	TimelineAfter  string // per-second samples from the trigger to the end of the diagnosis
 }
 
 // Render produces the Markdown report: the model's diagnosis followed by an
@@ -23,8 +28,10 @@ type Meta struct {
 // can check the evidence themselves.
 func Render(m Meta, r *agent.Result) string {
 	var b strings.Builder
-	health := strings.TrimSpace(m.Symptom) == ""
-	if health {
+	health := strings.TrimSpace(m.Symptom) == "" && m.Trigger == ""
+	if m.Trigger != "" {
+		b.WriteString("# 性能诊断报告（监控触发）\n\n")
+	} else if health {
 		b.WriteString("# 性能体检报告\n\n")
 	} else {
 		b.WriteString("# 性能诊断报告\n\n")
@@ -37,9 +44,12 @@ func Render(m Meta, r *agent.Result) string {
 	if m.Kernel != "" {
 		fmt.Fprintf(&b, "| 内核 | %s |\n", m.Kernel)
 	}
+	if m.Trigger != "" {
+		fmt.Fprintf(&b, "| 触发 | %s %s |\n", m.TriggerAt.Format("15:04:05"), cell(m.Trigger))
+	}
 	if health {
 		b.WriteString("| 模式 | 体检（未提供现象描述） |\n")
-	} else {
+	} else if strings.TrimSpace(m.Symptom) != "" {
 		fmt.Fprintf(&b, "| 现象 | %s |\n", cell(m.Symptom))
 	}
 	if m.PID > 0 {
@@ -64,6 +74,11 @@ func Render(m Meta, r *agent.Result) string {
 	fmt.Fprintf(&b, "| Tokens（输入 / 输出 / 缓存读） | %d / %d / %d |\n", r.Usage.Input, r.Usage.Output, r.Usage.CacheRead)
 	b.WriteString("\n")
 
+	if m.TimelineBefore != "" {
+		b.WriteString("## 触发前的逐秒时间线\n\n")
+		b.WriteString(fence(m.TimelineBefore))
+		b.WriteString("\n## 诊断\n\n")
+	}
 	if r.Incomplete {
 		b.WriteString("> ⚠️ 诊断未正常结束（输出上限或轮次预算耗尽），以下结论可能不完整。\n\n")
 	}
@@ -86,6 +101,11 @@ func Render(m Meta, r *agent.Result) string {
 		if strings.TrimSpace(f.Answer) != "" {
 			b.WriteString(f.Answer + "\n")
 		}
+	}
+
+	if m.TimelineAfter != "" {
+		b.WriteString("\n---\n\n## 触发后的逐秒时间线\n\n诊断期间继续采样，可以看出异常是否已经恢复。\n\n")
+		b.WriteString(fence(m.TimelineAfter))
 	}
 
 	if len(r.Calls) > 0 {

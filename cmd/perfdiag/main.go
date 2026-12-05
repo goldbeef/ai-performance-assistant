@@ -35,6 +35,7 @@ const usage = `perfdiag — AI 性能诊断助手（eBPF + Claude）
 用法:
   perfdiag [diagnose] [flags] "现象描述"     运行诊断并生成 Markdown 报告
   perfdiag [diagnose] [flags]               不写描述：体检模式，全面检查并报告异常
+  perfdiag watch [flags] ["现象描述"]       持续监控，异常出现时自动诊断（抓偶发问题）
   perfdiag tools list                       列出内置诊断工具
   perfdiag tools run <name> ['{"pid":1}']   不经过模型，直接运行单个工具
   perfdiag version
@@ -44,6 +45,7 @@ const usage = `perfdiag — AI 性能诊断助手（eBPF + Claude）
   echo "磁盘写入很慢" | sudo -E perfdiag -
   sudo -E perfdiag diagnose -pid 4321           # 体检模式，重点看 4321 进程
   sudo -E perfdiag -i "接口偶尔超时"              # 报告写完后继续追问
+  sudo -E perfdiag watch "接口偶尔超时"           # 后台监控，出现异常时自动诊断
 
 运行 "perfdiag diagnose -h" 查看诊断参数。
 模型后端（-provider，默认 auto）:
@@ -68,6 +70,8 @@ func main() {
 		err = runDiagnose(args[1:])
 	case "tools":
 		err = runTools(args[1:])
+	case "watch":
+		err = runWatch(args[1:])
 	case "version", "--version":
 		fmt.Println(version)
 	case "help", "-h", "--help":
@@ -85,17 +89,8 @@ func runDiagnose(args []string) error {
 	fs := flag.NewFlagSet("diagnose", flag.ContinueOnError)
 	pid := fs.Int("pid", 0, "怀疑的目标进程 PID")
 	extra := fs.String("context", "", "额外背景，例如服务类型、最近变更、监控截图里的数字")
-	providerName := fs.String("provider", "auto", "模型后端: auto | anthropic | openai")
-	model := fs.String("model", "", "模型 ID（默认 anthropic: "+anthropicllm.DefaultModel+"；openai: $OPENAI_MODEL 或 "+openaillm.DefaultModel+"）")
-	baseURL := fs.String("base-url", "", "openai 后端的 API 地址（默认 $OPENAI_BASE_URL 或 "+openaillm.DefaultBaseURL+"）")
-	effort := fs.String("effort", "", "推理力度。anthropic: low…max，默认 high；openai: 作为 reasoning_effort 发送，默认不发送")
-	maxTurns := fs.Int("max-turns", 15, "模型调用轮次上限（含最后写报告的一轮）")
-	maxDur := fs.Int("max-duration", 30, "单个工具采样窗口上限（秒）")
-	maxLongDur := fs.Int("max-long-duration", 120, "只读计数器的工具（如 net_drops）的采样窗口上限（秒），用于抓偶发问题")
-	maxOut := fs.Int("max-output", 8000, "单次工具输出返回给模型的字节上限")
-	noBPF := fs.Bool("no-bpf", false, "禁用 eBPF 工具（bcc / bpftrace）")
+	cf := addCommonFlags(fs)
 	out := fs.String("o", "", "报告输出路径（默认 perfdiag-report-<时间>.md，\"-\" 表示 stdout）")
-	verbose := fs.Bool("v", false, "打印模型的思考摘要和中间说明")
 	timeout := fs.Duration("timeout", 20*time.Minute, "首轮诊断和每次追问各自的超时")
 	interactive := fs.Bool("i", false, "交互模式：报告写完后继续追问，在同一个对话里补充采样和回答")
 	followUpTurns := fs.Int("follow-up-turns", 6, "交互模式下每次追问的模型轮次上限")
@@ -123,35 +118,11 @@ func runDiagnose(args []string) error {
 		fmt.Fprintln(os.Stderr, "未提供现象描述，进入体检模式：全面检查 CPU、内存、磁盘、网络并报告异常。")
 	}
 
-	if runtime.GOOS != "linux" {
-		fmt.Fprintf(os.Stderr, "⚠️  当前系统是 %s，诊断工具只能在 Linux 上运行，所有工具调用都会失败。\n", runtime.GOOS)
-	} else if os.Geteuid() != 0 && !*noBPF {
-		fmt.Fprintln(os.Stderr, "⚠️  非 root 运行：eBPF 工具和 dmesg 将不可用。建议 sudo -E perfdiag ...，或加 -no-bpf。")
-	}
-
-	env := tools.NewEnv()
-	env.MaxDuration = *maxDur
-	env.MaxLongDuration = *maxLongDur
-	env.MaxOutput = *maxOut
-	reg := tools.NewRegistry(env, tools.Options{DisableBPF: *noBPF})
-
-	provider, err := newProvider(*providerName, *model, *baseURL, *effort)
+	ag, meta, err := cf.build(*followUpTurns)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "模型: %s / %s\n", provider.Name(), provider.Model())
-
-	ag := agent.New(provider, reg, agent.Config{
-		MaxTurns:      *maxTurns,
-		FollowUpTurns: *followUpTurns,
-		Verbose:       *verbose,
-		Progress:      os.Stderr,
-	})
-	host, _ := os.Hostname()
-	kernel, _ := os.ReadFile("/proc/sys/kernel/osrelease")
-	meta := report.Meta{
-		Host: host, Kernel: strings.TrimSpace(string(kernel)), Model: provider.Name() + " / " + provider.Model(), Symptom: symptom, PID: *pid,
-	}
+	meta.Symptom, meta.PID = symptom, *pid
 
 	// Initial diagnosis. Ctrl-C or the timeout ends this phase only.
 	ctx, done := phaseContext(*timeout)
@@ -387,4 +358,55 @@ func contains(s []string, v string) bool {
 		}
 	}
 	return false
+}
+
+// commonFlags are the model and tool settings shared by diagnose and watch.
+type commonFlags struct {
+	providerName, model, baseURL, effort *string
+	maxTurns, maxDur, maxLongDur, maxOut *int
+	noBPF, verbose                       *bool
+}
+
+func addCommonFlags(fs *flag.FlagSet) *commonFlags {
+	return &commonFlags{
+		providerName: fs.String("provider", "auto", "模型后端: auto | anthropic | openai"),
+		model:        fs.String("model", "", "模型 ID（默认 anthropic: "+anthropicllm.DefaultModel+"；openai: $OPENAI_MODEL 或 "+openaillm.DefaultModel+"）"),
+		baseURL:      fs.String("base-url", "", "openai 后端的 API 地址（默认 $OPENAI_BASE_URL 或 "+openaillm.DefaultBaseURL+"）"),
+		effort:       fs.String("effort", "", "推理力度。anthropic: low…max，默认 high；openai: 作为 reasoning_effort 发送，默认不发送"),
+		maxTurns:     fs.Int("max-turns", 15, "模型调用轮次上限（含最后写报告的一轮）"),
+		maxDur:       fs.Int("max-duration", 30, "单个工具采样窗口上限（秒）"),
+		maxLongDur:   fs.Int("max-long-duration", 120, "只读计数器的工具（如 net_drops）的采样窗口上限（秒），用于抓偶发问题"),
+		maxOut:       fs.Int("max-output", 8000, "单次工具输出返回给模型的字节上限"),
+		noBPF:        fs.Bool("no-bpf", false, "禁用 eBPF 工具（bcc / bpftrace）"),
+		verbose:      fs.Bool("v", false, "打印模型的思考摘要和中间说明"),
+	}
+}
+
+// build checks the environment and creates the agent and report metadata.
+func (c *commonFlags) build(followUpTurns int) (*agent.Agent, report.Meta, error) {
+	if runtime.GOOS != "linux" {
+		fmt.Fprintf(os.Stderr, "⚠️  当前系统是 %s，诊断工具只能在 Linux 上运行，所有工具调用都会失败。\n", runtime.GOOS)
+	} else if os.Geteuid() != 0 && !*c.noBPF {
+		fmt.Fprintln(os.Stderr, "⚠️  非 root 运行：eBPF 工具和 dmesg 将不可用。建议 sudo -E perfdiag ...，或加 -no-bpf。")
+	}
+	env := tools.NewEnv()
+	env.MaxDuration = *c.maxDur
+	env.MaxLongDuration = *c.maxLongDur
+	env.MaxOutput = *c.maxOut
+	reg := tools.NewRegistry(env, tools.Options{DisableBPF: *c.noBPF})
+
+	provider, err := newProvider(*c.providerName, *c.model, *c.baseURL, *c.effort)
+	if err != nil {
+		return nil, report.Meta{}, err
+	}
+	fmt.Fprintf(os.Stderr, "模型: %s / %s\n", provider.Name(), provider.Model())
+	ag := agent.New(provider, reg, agent.Config{
+		MaxTurns:      *c.maxTurns,
+		FollowUpTurns: followUpTurns,
+		Verbose:       *c.verbose,
+		Progress:      os.Stderr,
+	})
+	host, _ := os.Hostname()
+	kernel, _ := os.ReadFile("/proc/sys/kernel/osrelease")
+	return ag, report.Meta{Host: host, Kernel: strings.TrimSpace(string(kernel)), Model: provider.Name() + " / " + provider.Model()}, nil
 }

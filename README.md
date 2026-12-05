@@ -120,6 +120,50 @@ sudo -E ./perfdiag -i -pid 7273 "Python 服务请求延迟很高，但 CPU 使�
 | 解释报告 | “nr_throttled 是什么意思？”“这个直方图怎么看？” |
 | 要具体命令 | “怎么持续监控这个指标？” |
 
+### 偶发问题：监控模式（`perfdiag watch`）
+
+问题隔很久才出现一次（“每隔几十分钟卡一下”）时，单次诊断最多采样 120 秒，碰不上。`watch` 在后台每秒读一次计数器，规则触发时自动发起诊断，并把触发前的逐秒时间线交给模型：
+
+```bash
+# 一直监控，出现异常时自动诊断；默认最多诊断 3 次，两次之间冷却 10 分钟
+sudo -E ./perfdiag watch "接口偶尔超时" -dir /var/tmp/perfdiag
+
+# 只记录事件和前后时间线，不调用模型（不花钱，默认不限次数，适合先挂一晚上看看）
+sudo ./perfdiag watch -no-diagnose -dir /var/tmp/perfdiag
+
+# 查看和调整规则：name=阈值、name=阈值:持续秒数、name=off
+./perfdiag watch -list-rules
+sudo -E ./perfdiag watch -rule mem_pressure=25:5 -rule cpu_saturated=off
+```
+
+**采样的指标**：都是读 `/proc`、`/sys` 文件，每秒一次，开销可以忽略。
+
+| 类别 | 指标 |
+| --- | --- |
+| CPU | 利用率、iowait、steal、PSI cpu |
+| 内存 | PSI memory（some/full）、MemAvailable、直接回收（allocstall、pgscan_direct）、refault、OOM kill |
+| 磁盘 | PSI io、各磁盘中最大的 await 和利用率 |
+| 网络 | 和 `net_drops` 时间线相同的丢包分类（网卡、softnet、UDP、listen 队列、TCP 内存、conntrack）、TCP 重传率 |
+
+**默认规则**：阈值偏保守，每条都对应用户能感受到的问题。
+
+| 规则 | 条件 |
+| --- | --- |
+| `cpu_pressure` / `cpu_saturated` / `cpu_steal` | PSI cpu ≥ 50% 持续 5 秒 / 利用率 ≥ 95% 持续 30 秒 / steal ≥ 10% 持续 10 秒 |
+| `mem_pressure` / `low_memory` | PSI memory ≥ 10% 持续 2 秒 / MemAvailable ≤ 5% 持续 5 秒 |
+| `direct_reclaim` / `oom_kill` | 出现一次就触发 |
+| `io_pressure` / `disk_latency` | PSI io ≥ 50% 持续 5 秒 / await ≥ 100ms 持续 3 秒 |
+| `drop_*` | 网卡丢包 ≥ 10/s；其他各类丢包出现就触发 |
+| `tcp_retrans` | 重传率 ≥ 5% 持续 3 秒（每秒发送不到 100 个段时不计算） |
+
+**触发之后**：
+
+- 每条规则每次异常只触发一次，异常消失后才会再次触发。
+- 正在诊断或处于冷却期（`-cooldown`，默认 10 分钟）时，新事件只打印出来，不再诊断。达到 `-max-diagnoses`（默认 3）后退出，用来控制模型费用。
+- 诊断的现象描述里写明触发的规则和数值，上下文里附带触发前 60 秒（`-before`）的逐秒时间线。prompt 提醒模型：异常可能在诊断开始前就结束了，当前采样正常不能说明没有问题，要结合时间线和开机以来的累计值分析，并说明下次异常时应该采集什么。
+- 报告写到 `-dir` 下的 `perfdiag-watch-<时间>-<规则>.md`，包含触发前的时间线、诊断结论和触发后的时间线（诊断期间继续采样，可以看出异常是否已经恢复）。`-no-diagnose` 时写 `perfdiag-event-*.md`，只有前后时间线。
+- Ctrl-C 或 `-duration` 到期时，会等正在进行的诊断写完报告再退出。
+
 ### 调试单个工具
 
 不经过模型，直接运行某个工具，用来确认它在这台主机上可用：
@@ -485,6 +529,7 @@ sudo -E ./perfdiag "数据库写入延迟升高" -o io-latency.md
 | 防火墙随机丢 SYN（iptables statistic 30% 丢弃 tcp/18080 的 SYN） | 调用本机 HTTP 服务偶尔要 1 秒以上才能连上 | 3 / 11 | 1m01s | `tcp_retrans` | 正确，置信度高：引用了具体的 iptables 规则，并用 SYN 重传和 1 秒的首次 RTO 解释了现象 |
 | 偶发 UDP 丢包（每 14～15 秒突发一批，其余时间正常） | 日志采集服务偶尔会丢一批日志，应用没有报错 | 2 / 10 | 1m47s | 无（模型自己把 `net_drops` 的窗口设成 60 秒） | 正确，置信度高：时间线显示 60 秒内 4 次突发、每次约 2988 个包，指出周期约 14～15 秒，并定位到进程。对照：同一场景下 5 秒窗口显示 `[ok]`，漏掉了 |
 | TCP 参数配置错误（关闭窗口缩放和接收缓冲自动调优，`tcp_rmem` max 改成 256 KB，lo 上 10 ms 延迟） | 本机服务之间传大文件很慢，吞吐只有几 MB/s，机器很空闲 | 3 / 11 | 1m08s | 无（第 2 轮主动调用 `tcp_tuning`） | 正确，置信度高：算出 64 KB / 10 ms ≈ 6.5 MB/s，和现象吻合；引用了 rwnd_limited 的连接和 lo 上的 netem |
+| `perfdiag watch` 触发（同一个偶发 UDP 丢包场景，watch 启动 20 秒后才开始突发） | 日志采集服务偶尔会丢一批日志，应用没有报错（作为 watch 的现象描述） | 3 / 11 | 2m03s（从触发算起） | 无 | 正确，置信度高：突发后 1 秒内由 `drop_udp` 规则触发；模型引用触发前时间线里 2987/s 的突发，又主动用 30 秒窗口的 `net_drops` 定位到 8 KB RCVBUF 的套接字和进程。诊断期间的 8 次后续突发只打印、没有重复诊断。`-no-diagnose` 对照：3 次突发各写一个事件文件，时间和发送端日志一致 |
 | 锁竞争（Python 16 个线程抢一把锁，持锁时 sleep） | Python 服务请求延迟很高，但 CPU 使用率很低 | 4 / 14 | 1m57s | `offcpu_profile`、`syscall_count`、`runqlat` | 方向正确，置信度中：off-CPU 栈显示阻塞在 Python 锁和 futex 上，但没有点明“持锁时 sleep”这个直接原因 |
 
 **已知局限**：
@@ -515,4 +560,5 @@ scenarios/           故障注入脚本
 - [ ] 用故障场景库跑自动回归，给每个场景的报告打分（LLM-judge + 关键词）
 - [ ] 动态生成 bpftrace 脚本，并做安全校验（探针白名单、禁止写操作、限制 map 大小）
 - [ ] K8s：DaemonSet 部署，按 Pod 名解析 PID 和 cgroup
+- [x] 监控模式（`perfdiag watch`）：每秒采样，规则触发时自动诊断
 - [ ] 对接 Prometheus：把诊断前一段时间的指标趋势作为上下文

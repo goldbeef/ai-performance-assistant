@@ -77,3 +77,23 @@ func TestRenderFollowUps(t *testing.T) {
 		t.Error("follow-ups must come before the appendix")
 	}
 }
+
+func TestRenderWatchTrigger(t *testing.T) {
+	start := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	r := &agent.Result{Report: "### 结论\n直接回收", Started: start, Finished: start.Add(time.Minute)}
+	out := Render(Meta{
+		Trigger: "mem_pressure: tasks stalled on memory", TriggerAt: start,
+		TimelineBefore: "TIME cpu_util\n10:00:00 5  <== trigger\n", TimelineAfter: "TIME cpu_util\n10:00:30 3\n",
+	}, r)
+	for _, want := range []string{"# 性能诊断报告（监控触发）", "| 触发 | 10:00:00 mem_pressure", "## 触发前的逐秒时间线", "## 诊断", "## 触发后的逐秒时间线"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if strings.Contains(out, "体检") {
+		t.Error("a triggered run without a symptom is not a health check")
+	}
+	if strings.Index(out, "触发前") > strings.Index(out, "直接回收") {
+		t.Error("the pre-trigger timeline should precede the diagnosis")
+	}
+}
