@@ -2,7 +2,7 @@
 
 描述一个现象，例如“这个服务 P99 抖动”。LLM agent（Claude，或 OpenAI 及兼容接口）会在本机挑选并执行只读诊断工具（sysstat / procps / bcc / bpftrace），根据输出继续追查，最后生成一份 Markdown 诊断报告。
 
-方案来源：`../side-project-ideas.md` 的 PT1。本仓库是其中的 MVP：CLI、20 个内置安全诊断工具、超时和输出截断、Markdown 报告。
+方案来源：`../side-project-ideas.md` 的 PT1。本仓库是其中的 MVP：CLI、21 个内置安全诊断工具、超时和输出截断、Markdown 报告。
 
 ## 启动与使用
 
@@ -267,6 +267,7 @@ sudo -E ./perfdiag -provider openai -base-url http://localhost:11434/v1 -model q
 | `tcp_stats` | /proc/net/tcp{,6} + sar -n TCP,ETCP + ss -s | duration | 连接状态分析（TIME_WAIT 端口耗尽、CLOSE_WAIT 泄漏、SYN_SENT 等堆积），连接速率、重传 |
 | `net_drops` | /sys/class/net 统计 + ethtool -S/-g + tc -s qdisc + softnet_stat + /proc/net/snmp、netstat（即 `netstat -s` 的数据源）+ conntrack 统计 + iptables-save -c / nft | duration | 按层定位丢包和错误：网卡 ring 溢出、物理层错误、qdisc 丢包和限速（含 netem）、内核 backlog、UDP 缓冲区溢出、TCP 重传率、accept 队列溢出、socket 内存不足、conntrack 表满、防火墙规则丢包；UDP 丢包时列出是哪个 socket/进程 |
 | `tcp_tuning` | /proc/sys/net + 网卡速率 + ss -tinmp | — | TCP 缓冲区和窗口参数是否合理：按带宽时延积估算单连接吞吐上限；检查未协商窗口缩放的连接；区分三种缓冲瓶颈（对端接收窗口、本机发送缓冲、本机接收缓冲），并按进程汇总 |
+| `tcp_conn` | ss -tinop（采样两次）+ ss -tln | pid?, duration, top_n | 按对端看 TCP 健康度：srtt 分布和 minrtt（基线延迟）对比、抖动、窗口内重传率、DSACK 误重传、正处于 RTO 退避的连接，并给出所属进程 |
 | `drop_reasons` | bpftrace（tracepoint `skb:kfree_skb`） | duration, top_n | 内核每丢一个包都记一次：按丢包原因（5.17+，如 NETFILTER_DROP、SOCKET_RCVBUFF、NEIGH_FAILED）、丢包的内核函数和协议统计，并解释每种原因；能覆盖没有计数器的丢包路径 |
 | `process_info` | /proc + cgroup | pid | 进程状态、limits、sched、fd、cgroup CPU 限流和内存上限 |
 | `runqlat` | bcc，失败时改用 bpftrace | pid?, duration | 调度排队延迟直方图 |
@@ -291,6 +292,7 @@ sudo -E ./perfdiag -provider openai -base-url http://localhost:11434/v1 -model q
 | CPU 利用率高，想知道是哪段代码 | `cpu_profile` | on-CPU 热点：哪个进程、哪个函数、哪条调用栈 |
 | CPU 不忙但请求还是慢、线程在等待 | `offcpu_profile` | 线程阻塞在哪里：锁、IO、sleep、epoll |
 | 磁盘 await 或队列深度高、iowait 高 | `biolatency` | IO 延迟分布，平均值掩盖了多少尾部延迟 |
+| 调用某个服务慢或超时，想知道是哪个对端、网络延迟多少 | `tcp_conn` | 哪个对端 RTT 高、是物理距离还是排队、有没有重传或卡在 RTO |
 | `tcp_stats` 里 retrans/s 大于 0，或 `net_drops` 显示重传率高 | `tcp_retrans` | 重传发生在哪些连接上（地址和端口） |
 | %sys 高、上下文切换多 | `syscall_count` | 哪个进程、哪种 syscall 在刷屏 |
 | `free_memory` 显示 allocstall、pgscan_direct、compact_stall，memory PSI 高，或 cgroup 的 `memory.events` 里 high/max 在增长 | `direct_reclaim` | 哪些进程在回收里卡住、每次卡多久、一共卡了多久 |
@@ -397,6 +399,28 @@ sudo -E ./perfdiag -provider openai -base-url http://localhost:11434/v1 -model q
 | lo 上 netem 5% 丢包 + 20ms 延迟 | 报出 netem 及其参数“delay 20ms loss 5%”，没有流量时也会告警 |
 | iptables DROP 规则 + UDP 洪泛 | 防火墙丢包 1855.5 pkt/s，列出具体规则 |
 | `nf_conntrack_max=256` + 大量新 UDP 流 | conntrack 表 100% 满，drop 计数在增长 |
+
+### 按对端看 RTT 和重传（`tcp_conn`）
+
+之前测不出网络延迟：模型只能靠读到 netem 配置来推断。`tcp_conn` 间隔 duration 秒采两次 `ss -tinop`，按四元组匹配同一个连接，再按对端汇总。出站连接按“地址:端口”分组，入站连接按“地址 -> 本机监听端口”分组。不需要 eBPF。
+
+- **RTT**：只统计窗口内有活动的连接，空闲连接的 srtt 是很久以前的值。拿 srtt 和 minrtt（连接见过的最低 RTT，即路径的基线延迟）对比：
+  - 两者接近、数值高：物理距离造成的，属于正常；
+  - srtt 远高于 minrtt：在排队（拥塞、bufferbloat），或者对端 ACK 慢。对于小报文的请求/响应流量，延迟 ACK 也会把 srtt 抬高，所以这一条只作提示；
+  - 回环 RTT ≥ 1 ms 直接告警，并按 srtt 和 minrtt 的关系区分是固定延迟（netem）还是排队（tbf/htb 限速）。
+- **重传**：只算窗口内的增量，不用开机以来的累计值。按对端算重传率，≥ 1% 告警；用 DSACK 判断有多少是误重传（原包其实到了），比例高说明是乱序而不是丢包。
+- **RTO**：列出此刻正在重传定时器里退避的连接（`backoff`、`timer:(on,…)`），通常说明对端不响应或包被黑洞。
+- 同一条回环连接在两端各出现一次，这里只保留客户端一侧；可以用 pid 只看某个进程的连接。
+
+实测（虚拟机，采样 5 秒）：
+
+| 场景 | 结论 |
+| --- | --- |
+| 基线（只有 ssh） | `[ok]` |
+| lo 上 netem 20ms + 3% 丢包，大流量传输 | 重传 3.6%（21/582），回环 RTT 41.8 ms 告警，并定位到进程 |
+| 连接建立后用 iptables 把对端黑洞 | 1 个连接处于 RTO（backoff 5，rto 6.4 秒） |
+| lo 上 tbf 50mbit，大流量传输 | 回环 RTT 41.8 ms，而 minrtt 只有 0.04 ms：判断为排队，不是固定延迟 |
+| 只给发往 19100 端口的包加 30ms（prio + u32 + netem） | 19100 的 RTT 30.9 ms，19200 是 0.10 ms，一眼能看出是哪个服务的问题 |
 
 ### 丢包原因追踪（`drop_reasons`）
 
@@ -552,6 +576,7 @@ sudo -E ./perfdiag "数据库写入延迟升高" -o io-latency.md
 | TCP 参数配置错误（关闭窗口缩放和接收缓冲自动调优，`tcp_rmem` max 改成 256 KB，lo 上 10 ms 延迟） | 本机服务之间传大文件很慢，吞吐只有几 MB/s，机器很空闲 | 3 / 11 | 1m08s | 无（第 2 轮主动调用 `tcp_tuning`） | 正确，置信度高：算出 64 KB / 10 ms ≈ 6.5 MB/s，和现象吻合；引用了 rwnd_limited 的连接和 lo 上的 netem |
 | `perfdiag watch` 触发（同一个偶发 UDP 丢包场景，watch 启动 20 秒后才开始突发） | 日志采集服务偶尔会丢一批日志，应用没有报错（作为 watch 的现象描述） | 3 / 11 | 2m03s（从触发算起） | 无 | 正确，置信度高：突发后 1 秒内由 `drop_udp` 规则触发；模型引用触发前时间线里 2987/s 的突发，又主动用 30 秒窗口的 `net_drops` 定位到 8 KB RCVBUF 的套接字和进程。诊断期间的 8 次后续突发只打印、没有重复诊断。`-no-diagnose` 对照：3 次突发各写一个事件文件，时间和发送端日志一致 |
 | 下一跳不可达（往同网段不存在的地址发 UDP syslog，ARP 无应答） | 这台机器往 10.0.2.250 的 syslog（UDP 514）发日志，对方说一条都没收到，应用没报错 | 3 / 9 | 2m21s | `drop_reasons`（第 2 轮主动调用） | 正确，置信度高：引用 NEIGH_FAILED 44/s 和 NEIGH_QUEUEFULL 21/s，判断丢在 ARP 解析阶段；旁证是 UDP 发送 93/s 而网卡只发出 4.4 pkt/s。`net_drops` 在这个场景下显示 `[ok]` |
+| 单个服务延迟（只给发往 127.0.0.1:19100 的包加 30ms，19200 正常） | 网关调用订单服务（127.0.0.1:19100）每次都慢几十毫秒，调用户服务（127.0.0.1:19200）很快，两个服务都在这台机器上，CPU 很空闲 | 2 / 11 | 1m12s | 无（分诊阶段就调用了 `tcp_conn`） | 正确，置信度高：引用 `tcp_conn` 的 19100 RTT 30.8 ms 对比 19200 的 0.09 ms，再结合 `net_drops` 列出的 lo 上 prio 1:3 netem 30ms，指出 u32 过滤器只把 19100 的流量分到了带延迟的队列；还解释了单向延迟所以 RTT 约 30ms 而不是 60ms |
 | 锁竞争（Python 16 个线程抢一把锁，持锁时 sleep） | Python 服务请求延迟很高，但 CPU 使用率很低 | 4 / 14 | 1m57s | `offcpu_profile`、`syscall_count`、`runqlat` | 方向正确，置信度中：off-CPU 栈显示阻塞在 Python 锁和 futex 上，但没有点明“持锁时 sleep”这个直接原因 |
 
 **已知局限**：
@@ -579,7 +604,7 @@ scenarios/           故障注入脚本
 - [ ] 保存会话，之后恢复（`perfdiag resume <id>`），用于修复前后对比
 - [x] qdisc 丢包和配置（netem、tbf 等），已并入 `net_drops`
 - [x] eBPF 丢包原因追踪（`drop_reasons`）
-- [ ] 网络工具补缺：`tcp_conn`（`ss -tin`，按对端汇总 rtt、重传、cwnd）
+- [x] `tcp_conn`：按对端汇总 RTT、重传、RTO 退避
 - [ ] 用故障场景库跑自动回归，给每个场景的报告打分（LLM-judge + 关键词）
 - [ ] 动态生成 bpftrace 脚本，并做安全校验（探针白名单、禁止写操作、限制 map 大小）
 - [ ] K8s：DaemonSet 部署，按 Pod 名解析 PID 和 cgroup

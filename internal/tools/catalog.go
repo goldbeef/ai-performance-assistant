@@ -304,6 +304,17 @@ func catalog() []*Tool {
 			Params: Duration | TopN, NeedsRoot: true, BPF: true, HeadFrac: 0.7,
 			Run: dropReasonsTool,
 		},
+		{
+			Name: "tcp_conn",
+			Description: "Per-peer TCP health from two `ss -tinop` samples (no eBPF): for each peer (outbound " +
+				"addr:port, or inbound addr -> local listening port) shows srtt p50/p90/max vs minrtt (base " +
+				"latency; srtt far above it = queueing), RTT jitter, retransmission rate during the window, " +
+				"spurious retransmits (DSACK = reordering), and connections stuck in RTO backoff, with the owning " +
+				"process. Use when calls to some peers are slow or time out, to measure network latency, or to " +
+				"find which peer retransmits.",
+			Params: PIDOptional | Duration | TopN, HeadFrac: 0.7,
+			Run: tcpConn,
+		},
 	}
 }
 
