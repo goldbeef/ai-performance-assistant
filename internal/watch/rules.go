@@ -43,6 +43,7 @@ func DefaultRules() []Rule {
 		{Name: "cpu_pressure", Metric: "psi_cpu", Threshold: 50, Sustain: 5, Desc: "tasks waiting for CPU (PSI cpu some)"},
 		{Name: "cpu_saturated", Metric: "cpu_util", Threshold: 95, Sustain: 30, Desc: "CPU saturated"},
 		{Name: "cpu_steal", Metric: "cpu_steal", Threshold: 10, Sustain: 10, Desc: "hypervisor stealing CPU"},
+		{Name: "cpu_irq_hot", Metric: "cpu_irq_max", Threshold: 50, Sustain: 5, Desc: "one CPU busy with interrupt/softirq work"},
 		{Name: "mem_pressure", Metric: "psi_mem", Threshold: 10, Sustain: 2, Desc: "tasks stalled on memory (PSI memory some)"},
 		{Name: "low_memory", Metric: "mem_avail", Threshold: 5, Below: true, Sustain: 5, Desc: "MemAvailable very low"},
 		{Name: "direct_reclaim", Metric: "allocstall", Threshold: 1, Sustain: 1, Desc: "allocations stalled in direct reclaim"},

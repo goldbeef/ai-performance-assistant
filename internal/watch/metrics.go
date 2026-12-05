@@ -19,6 +19,7 @@ type snapshot struct {
 	at                           time.Time
 	cpuTotal, cpuIdle, cpuIowait uint64 // jiffies
 	cpuSteal                     uint64
+	cpuIRQ                       map[int][2]uint64  // per CPU: total jiffies, irq+softirq jiffies
 	psi                          map[string]float64 // "cpu", "memory", "memory_full", "io", "io_full": total stall µs
 	vm                           map[string]int64
 	memAvailPct                  float64
@@ -44,6 +45,7 @@ var Metrics = []Metric{
 	{"cpu_util", "CPU utilisation", "%"},
 	{"cpu_iowait", "CPU iowait", "%"},
 	{"cpu_steal", "CPU steal", "%"},
+	{"cpu_irq_max", "busiest CPU in irq/softirq", "%"},
 	{"psi_cpu", "PSI cpu some", "%"},
 	{"psi_mem", "PSI memory some", "%"},
 	{"psi_mem_full", "PSI memory full", "%"},
@@ -76,22 +78,27 @@ func metricInfo(key string) Metric {
 }
 
 func readSnapshot(e *tools.Env) snapshot {
-	s := snapshot{at: time.Now(), psi: map[string]float64{}, vm: map[string]int64{}, disks: map[string]diskCounters{}}
+	s := snapshot{at: time.Now(), psi: map[string]float64{}, vm: map[string]int64{}, disks: map[string]diskCounters{}, cpuIRQ: map[int][2]uint64{}}
 	proc := e.ProcRoot
 
 	if data, err := os.ReadFile(filepath.Join(proc, "stat")); err == nil {
 		for _, line := range strings.Split(string(data), "\n") {
 			f := strings.Fields(line)
-			if len(f) < 9 || f[0] != "cpu" {
+			if len(f) < 9 || !strings.HasPrefix(f[0], "cpu") {
 				continue
 			}
 			var v [8]uint64
+			var total uint64
 			for i := range v {
 				v[i], _ = strconv.ParseUint(f[i+1], 10, 64)
-				s.cpuTotal += v[i]
+				total += v[i]
 			}
-			s.cpuIdle, s.cpuIowait, s.cpuSteal = v[3], v[4], v[7]
-			break
+			if f[0] == "cpu" {
+				s.cpuTotal = total
+				s.cpuIdle, s.cpuIowait, s.cpuSteal = v[3], v[4], v[7]
+			} else if n, err := strconv.Atoi(f[0][3:]); err == nil {
+				s.cpuIRQ[n] = [2]uint64{total, v[5] + v[6]}
+			}
 		}
 	}
 	for _, res := range []string{"cpu", "memory", "io"} {
@@ -189,6 +196,17 @@ func derive(a, b snapshot) Point {
 		p.M["cpu_util"] = 100 * (dt - idle - iow) / dt
 		p.M["cpu_iowait"] = 100 * iow / dt
 		p.M["cpu_steal"] = 100 * float64(b.cpuSteal-a.cpuSteal) / dt
+	}
+	// Interrupt work concentrated on one CPU barely moves the all-CPU
+	// average, so track the busiest single CPU.
+	if len(b.cpuIRQ) > 1 {
+		hot := 0.0
+		for c, bv := range b.cpuIRQ {
+			if av, ok := a.cpuIRQ[c]; ok && bv[0] > av[0] && bv[1] >= av[1] {
+				hot = max(hot, 100*float64(bv[1]-av[1])/float64(bv[0]-av[0]))
+			}
+		}
+		p.M["cpu_irq_max"] = hot
 	}
 	for key, name := range map[string]string{"cpu": "psi_cpu", "memory": "psi_mem", "memory_full": "psi_mem_full", "io": "psi_io", "io_full": "psi_io_full"} {
 		if bv, ok := b.psi[key]; ok {

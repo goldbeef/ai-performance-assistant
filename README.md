@@ -2,7 +2,7 @@
 
 描述一个现象，例如“这个服务 P99 抖动”。LLM agent（Claude，或 OpenAI 及兼容接口）会在本机挑选并执行只读诊断工具（sysstat / procps / bcc / bpftrace），根据输出继续追查，最后生成一份 Markdown 诊断报告。
 
-方案来源：`../side-project-ideas.md` 的 PT1。本仓库是其中的 MVP：CLI、21 个内置安全诊断工具、超时和输出截断、Markdown 报告。
+方案来源：`../side-project-ideas.md` 的 PT1。本仓库是其中的 MVP：CLI、22 个内置安全诊断工具、超时和输出截断、Markdown 报告。
 
 ## 启动与使用
 
@@ -150,6 +150,7 @@ sudo -E ./perfdiag watch -rule mem_pressure=25:5 -rule cpu_saturated=off
 | 规则 | 条件 |
 | --- | --- |
 | `cpu_pressure` / `cpu_saturated` / `cpu_steal` | PSI cpu ≥ 50% 持续 5 秒 / 利用率 ≥ 95% 持续 30 秒 / steal ≥ 10% 持续 10 秒 |
+| `cpu_irq_hot` | 任一核处理硬中断和软中断的时间 ≥ 50%，持续 5 秒 |
 | `mem_pressure` / `low_memory` | PSI memory ≥ 10% 持续 2 秒 / MemAvailable ≤ 5% 持续 5 秒 |
 | `direct_reclaim` / `oom_kill` | 出现一次就触发 |
 | `io_pressure` / `disk_latency` | PSI io ≥ 50% 持续 5 秒 / await ≥ 100ms 持续 3 秒 |
@@ -268,6 +269,7 @@ sudo -E ./perfdiag -provider openai -base-url http://localhost:11434/v1 -model q
 | `net_drops` | /sys/class/net 统计 + ethtool -S/-g + tc -s qdisc + softnet_stat + /proc/net/snmp、netstat（即 `netstat -s` 的数据源）+ conntrack 统计 + iptables-save -c / nft | duration | 按层定位丢包和错误：网卡 ring 溢出、物理层错误、qdisc 丢包和限速（含 netem）、内核 backlog、UDP 缓冲区溢出、TCP 重传率、accept 队列溢出、socket 内存不足、conntrack 表满、防火墙规则丢包；UDP 丢包时列出是哪个 socket/进程 |
 | `tcp_tuning` | /proc/sys/net + 网卡速率 + ss -tinmp | — | TCP 缓冲区和窗口参数是否合理：按带宽时延积估算单连接吞吐上限；检查未协商窗口缩放的连接；区分三种缓冲瓶颈（对端接收窗口、本机发送缓冲、本机接收缓冲），并按进程汇总 |
 | `tcp_conn` | ss -tinop（采样两次）+ ss -tln | pid?, duration, top_n | 按对端看 TCP 健康度：srtt 分布和 minrtt（基线延迟）对比、抖动、窗口内重传率、DSACK 误重传、正处于 RTO 退避的连接，并给出所属进程 |
+| `cpu_irq` | /proc/interrupts、/proc/softirqs、/proc/stat（采样两次）+ /proc/irq/*/smp_affinity_list + 网卡队列和 rps_cpus + cpufreq、thermal | duration | 中断和软中断是不是集中在某个核上：每核的硬中断和软中断时间、各类软中断（NET_RX、TIMER、BLOCK…）按核的速率、最忙的硬件中断及其亲和性、网卡队列数、RPS 掩码（含 lo）、irqbalance；CPU 当前频率和最大频率、governor、频率上限、温度降频计数 |
 | `drop_reasons` | bpftrace（tracepoint `skb:kfree_skb`） | duration, top_n | 内核每丢一个包都记一次：按丢包原因（5.17+，如 NETFILTER_DROP、SOCKET_RCVBUFF、NEIGH_FAILED）、丢包的内核函数和协议统计，并解释每种原因；能覆盖没有计数器的丢包路径 |
 | `process_info` | /proc + cgroup | pid | 进程状态、limits、sched、fd、cgroup CPU 限流和内存上限 |
 | `runqlat` | bcc，失败时改用 bpftrace | pid?, duration | 调度排队延迟直方图 |
@@ -294,6 +296,8 @@ sudo -E ./perfdiag -provider openai -base-url http://localhost:11434/v1 -model q
 | 磁盘 await 或队列深度高、iowait 高 | `biolatency` | IO 延迟分布，平均值掩盖了多少尾部延迟 |
 | 调用某个服务慢或超时，想知道是哪个对端、网络延迟多少 | `tcp_conn` | 哪个对端 RTT 高、是物理距离还是排队、有没有重传或卡在 RTO |
 | `tcp_stats` 里 retrans/s 大于 0，或 `net_drops` 显示重传率高 | `tcp_retrans` | 重传发生在哪些连接上（地址和端口） |
+| mpstat 里某个核的 %soft 或 %irq 很高、其他核很闲；收包处理像是被 CPU 卡住 | `cpu_irq` | 是哪类软中断、哪个设备的中断压在这个核上；原因是网卡单队列、中断亲和性还是 RPS 掩码 |
+| 计算明显变慢，但 CPU、内存、IO 都不饱和 | `cpu_irq` | CPU 是否被降频：governor、频率上限、温度降频 |
 | %sys 高、上下文切换多 | `syscall_count` | 哪个进程、哪种 syscall 在刷屏 |
 | `free_memory` 显示 allocstall、pgscan_direct、compact_stall，memory PSI 高，或 cgroup 的 `memory.events` 里 high/max 在增长 | `direct_reclaim` | 哪些进程在回收里卡住、每次卡多久、一共卡了多久 |
 | `net_drops` 看不出是哪一层丢的（只有 IP discards、rx_dropped），或者用户说丢包但计数器都没动 | `drop_reasons` | 内核为什么丢这个包、在哪个函数丢的 |
@@ -399,6 +403,27 @@ sudo -E ./perfdiag -provider openai -base-url http://localhost:11434/v1 -model q
 | lo 上 netem 5% 丢包 + 20ms 延迟 | 报出 netem 及其参数“delay 20ms loss 5%”，没有流量时也会告警 |
 | iptables DROP 规则 + UDP 洪泛 | 防火墙丢包 1855.5 pkt/s，列出具体规则 |
 | `nf_conntrack_max=256` + 大量新 UDP 流 | conntrack 表 100% 满，drop 计数在增长 |
+
+### 中断集中和 CPU 降频（`cpu_irq`）
+
+之前只能从 `mpstat` 看到某个核的 `%soft` 很高，但不知道是哪类中断、为什么集中。`cpu_irq` 间隔 duration 秒读两次 `/proc/interrupts`、`/proc/softirqs` 和 `/proc/stat`，只读文件，不需要 eBPF。
+
+- **[warn] 单核被中断占满**：某个核超过 50% 的时间在处理硬中断或软中断，列出这个核上主要是哪几类软中断。
+- **[warn] 某类软中断集中**：NET_RX、NET_TX 或 BLOCK 每秒超过 1000 次，且 70% 以上落在同一个核上（这个核已被中断占满时放宽到 50%）。NET_RX 会附上可能原因：网卡只有一个接收队列且没开 RPS、多队列网卡的中断都绑在同一个核上、RPS 掩码只指向一个核（包括 lo）、irqbalance 没运行。中断很少的网卡不列为原因。
+- **硬件中断**：列出最忙的中断、在各核上的分布和 `smp_affinity_list`。定时器和核间中断（IPI）本来就是每个核各自处理的，不参与判断。
+- **CPU 频率**：每个核的当前频率、最大频率、频率上限、governor；忙碌的核运行在最大频率 70% 以下、`scaling_max_freq` 被压低、使用 powersave governor、温度降频计数、温度超过 90°C 时给出信号。虚拟机里通常没有 cpufreq，这时会说明“要到宿主机上看”，而不是报一切正常。
+
+`watch` 也加了对应的规则 `cpu_irq_hot`：任一核的中断时间 ≥ 50% 持续 5 秒就触发。整机平均的 CPU 利用率看不出这种情况，比如 4 核机器上一个核被占满，平均值只有 25%。
+
+实测（arm64 虚拟机，把 lo 的 `rps_cpus` 设为 1，4 对本机 UDP 收发进程）：
+
+| 场景 | 结果 |
+| --- | --- |
+| 无故障 | 没有 warn，只有一条 info：enp0s8 只有一个接收队列、没开 RPS |
+| lo RPS 指向 CPU0 + UDP 洪泛 | CPU0 软中断 99%；NET_RX 每秒 7.4 万次，69% 在 CPU0；原因指向 lo 的 rps_cpus=1，没有误把 enp0s8 列进去 |
+| `watch -no-diagnose` | 开始压测后 1 秒内触发 `cpu_irq_hot`（99%） |
+| CPU 频率 | 虚拟机里没有 cpufreq，按预期给出说明；降频的判断用模拟数据的单元测试覆盖 |
+| LLM 端到端（eval 场景 `softirq-hotspot`） | 第一次 0/1：模型看到 CPU0 `%soft` 99% 就下结论，没调用 `cpu_irq`，建议“为 lo 启用 RPS”（其实已经启用，只是掩码只指向 CPU0）。在 prompt 里加了“单核 %soft 高时先用 `cpu_irq` 确认，RPS/亲和性建议以实际配置为准”后，2/2 通过，判分都是 10 分：都在第 2 轮调用了 `cpu_irq`，指出 lo 的 rps_cpus=1，并给出扩大掩码的修复，3 轮、约 5 万 token |
 
 ### 按对端看 RTT 和重传（`tcp_conn`）
 
@@ -551,9 +576,9 @@ sudo -E ./perfdiag eval -yes -run 'udp|tcp' -repeat 3 # 只跑部分场景，每
 sudo -E ./perfdiag eval -yes -baseline eval-base/results.json   # 和上一次对比，有回归时退出码非 0
 ```
 
-**内置 16 个场景**（编进了二进制，拷一个文件到虚拟机就能跑）：
+**内置 17 个场景**（编进了二进制，拷一个文件到虚拟机就能跑）：
 
-- **CPU**：CPU 饱和、cgroup CPU 限流；
+- **CPU**：CPU 饱和、cgroup CPU 限流、软中断集中在单核（lo 的 RPS 掩码）；
 - **内存**：cgroup 内存回收（`MemoryHigh`）；
 - **磁盘**：IO 饱和；
 - **应用**：锁竞争、CLOSE_WAIT 泄漏；
@@ -635,6 +660,7 @@ scenarios/           故障注入脚本
 - [x] qdisc 丢包和配置（netem、tbf 等），已并入 `net_drops`
 - [x] eBPF 丢包原因追踪（`drop_reasons`）
 - [x] `tcp_conn`：按对端汇总 RTT、重传、RTO 退避
+- [x] `cpu_irq`：中断和软中断集中、CPU 降频
 - [x] 用故障场景库跑自动回归，给每个场景的报告打分（`perfdiag eval`：关键词 + 期望工具 + 模型判分，支持和基线对比）
 - [ ] 动态生成 bpftrace 脚本，并做安全校验（探针白名单、禁止写操作、限制 map 大小）
 - [ ] K8s：DaemonSet 部署，按 Pod 名解析 PID 和 cgroup

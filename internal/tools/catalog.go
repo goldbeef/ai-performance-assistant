@@ -323,6 +323,17 @@ func catalog() []*Tool {
 			Params: PIDOptional | Duration | TopN, HeadFrac: 0.7,
 			Run: tcpConn,
 		},
+		{
+			Name: "cpu_irq",
+			Description: "Interrupt balance and CPU frequency (file reads, no eBPF): per-CPU hardirq/softirq time, " +
+				"softirq rates by type and CPU (NET_RX, TIMER, BLOCK...), the busiest hardware IRQs with their " +
+				"CPU distribution and smp_affinity, NIC receive queues, RPS masks (incl. lo) and irqbalance; " +
+				"cpufreq current vs max frequency, governor, caps and thermal throttling counters. Use when one " +
+				"CPU is hot in mpstat (%soft/%irq) while others idle, when packet processing seems CPU-bound, or " +
+				"when compute is slower than expected with nothing else saturated.",
+			Params: Duration, HeadFrac: 0.6,
+			Run: cpuIRQ,
+		},
 	}
 }
 

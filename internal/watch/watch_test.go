@@ -207,3 +207,22 @@ func TestTimeline(t *testing.T) {
 		t.Errorf("sampled timeline has %d lines", n)
 	}
 }
+
+func TestCPUIRQMax(t *testing.T) {
+	h := newFakeHost(t)
+	stat := func(c0irq, c0soft, c1irq uint64, idle uint64) string {
+		// user nice system idle iowait irq softirq steal
+		return "cpu  0 0 0 0 0 0 0 0 0 0\n" +
+			"cpu0 0 0 0 " + itoa(idle) + " 0 " + itoa(c0irq) + " " + itoa(c0soft) + " 0 0 0\n" +
+			"cpu1 0 0 0 " + itoa(idle) + " 0 " + itoa(c1irq) + " 0 0 0 0\n"
+	}
+	h.set(state{})
+	h.write("stat", stat(0, 0, 0, 0))
+	a := readSnapshot(h.env())
+	h.write("stat", stat(10, 70, 5, 20)) // CPU0 80/100 in irq, CPU1 5/25
+	b := readSnapshot(h.env())
+	b.at = a.at.Add(time.Second)
+	if got := derive(a, b).M["cpu_irq_max"]; got != 80 {
+		t.Fatalf("cpu_irq_max = %v, want 80", got)
+	}
+}
