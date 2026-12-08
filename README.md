@@ -4,6 +4,37 @@ Describe a symptom, for example "this service's P99 is jittery". An LLM agent (C
 
 What is here: a CLI, 22 built-in safe diagnostic tools, timeouts and output truncation, Markdown reports, a monitoring mode that diagnoses intermittent problems automatically, and a fault-injection eval suite.
 
+## Contents
+
+- [Getting started](#getting-started)
+  - [1. Build](#1-build)
+  - [2. Copy to the Linux host](#2-copy-to-the-linux-host)
+  - [3. Install dependencies, configure a model, run](#3-install-dependencies-configure-a-model-run)
+  - [Not sure how to describe the problem: health-check mode](#not-sure-how-to-describe-the-problem-health-check-mode)
+  - [Asking follow-up questions: interactive mode](#asking-follow-up-questions-interactive-mode)
+  - [Intermittent problems: monitoring mode (`perfdiag watch`)](#intermittent-problems-monitoring-mode-perfdiag-watch)
+  - [Debugging a single tool](#debugging-a-single-tool)
+  - [Running a fault scenario by hand (two terminals)](#running-a-fault-scenario-by-hand-two-terminals)
+  - [No Linux VM: run it in Docker on a Mac](#no-linux-vm-run-it-in-docker-on-a-mac)
+- [How it works](#how-it-works)
+  - [Using OpenAI-compatible APIs](#using-openai-compatible-apis)
+- [Built-in tools](#built-in-tools)
+  - [How tools are chosen](#how-tools-are-chosen)
+  - [Page cache analysis (`free_memory`)](#page-cache-analysis-free_memory)
+  - [Direct reclaim analysis (`free_memory` + `direct_reclaim`)](#direct-reclaim-analysis-free_memory--direct_reclaim)
+  - [Packet drop analysis (`net_drops`)](#packet-drop-analysis-net_drops)
+  - [Interrupt concentration and CPU throttling (`cpu_irq`)](#interrupt-concentration-and-cpu-throttling-cpu_irq)
+  - [RTT and retransmits per peer (`tcp_conn`)](#rtt-and-retransmits-per-peer-tcp_conn)
+  - [Drop reason tracing (`drop_reasons`)](#drop-reason-tracing-drop_reasons)
+  - [TCP connection states (`tcp_stats`)](#tcp-connection-states-tcp_stats)
+  - [TCP buffer and window settings (`tcp_tuning`)](#tcp-buffer-and-window-settings-tcp_tuning)
+  - [bcc on newer kernels](#bcc-on-newer-kernels)
+  - [Security model](#security-model)
+- [Eval: fault-injection scenarios](#eval-fault-injection-scenarios)
+  - [Measured results](#measured-results)
+- [Development](#development)
+- [Roadmap](#roadmap)
+
 ## Getting started
 
 eBPF only runs on Linux. The workflow is: build on a Mac (or any machine with Go), copy the binary to a Linux host, run it there.
