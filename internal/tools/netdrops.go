@@ -718,7 +718,7 @@ func renderNetDrops(ifaces []ifaceInfo, before, after netSnap, dur float64, ethE
 		if uptime > 0 {
 			up = " (host up " + formatUptime(uptime) + ")"
 		}
-		info("drops seen since boot%s but not in this window: intermittent or historical. Rerun net_drops with a longer duration (30-120 s) while the problem happens, and compare totals with uptime to judge frequency: %s", up, strings.Join(bootOnly, "; "))
+		info("drops seen since boot%s but not in this window: intermittent or historical, at an unknown time; on their own they are not evidence of a current problem. Rerun net_drops with a longer duration (30-120 s) while the problem happens, and compare totals with uptime to judge frequency: %s", up, strings.Join(bootOnly, "; "))
 	}
 	signals = append(signals, tlSignals...)
 

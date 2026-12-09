@@ -334,6 +334,7 @@ func catalog() []*Tool {
 			Params: Duration, HeadFrac: 0.6,
 			Run: cpuIRQ,
 		},
+		cpuCountersTool(),
 	}
 }
 
