@@ -125,6 +125,29 @@ func Run(ctx context.Context, cfg Config, scenarios []Scenario) ([]Result, error
 	return results, nil
 }
 
+// waitReady waits until setup creates file, gives up after limit, and fails
+// early if setup exits or ctx is cancelled.
+func waitReady(ctx context.Context, file string, limit time.Duration, setupDone chan error) error {
+	deadline := time.After(limit)
+	tick := time.NewTicker(500 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if _, err := os.Stat(file); err == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("interrupted")
+		case err := <-setupDone:
+			setupDone <- err // for killGroup
+			return fmt.Errorf("setup exited before signalling ready (%v)", err)
+		case <-deadline:
+			return fmt.Errorf("setup did not signal ready within %s", limit)
+		case <-tick.C:
+		}
+	}
+}
+
 func runOne(ctx context.Context, cfg Config, sc Scenario, run int) (res Result) {
 	res = Result{Scenario: sc.Name, Run: run, Judge: -1}
 	for _, cmd := range sc.Requires {
@@ -148,8 +171,13 @@ func runOne(ctx context.Context, cfg Config, sc Scenario, run int) (res Result) 
 		defer logf.Close()
 	}
 
+	// READY_FILE: where setup signals that its fault is running ("# ready:").
+	readyFile := script.Name() + ".ready"
+	defer os.Remove(readyFile)
+
 	cfg.logf("%-18s run %d: setup (%s)", sc.Name, run, sc.Description)
 	setup := exec.Command(cfg.Shell, "-c", `source "$1"; setup`, "pd-eval", script.Name())
+	setup.Env = append(os.Environ(), "READY_FILE="+readyFile)
 	setup.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if logf != nil {
 		setup.Stdout, setup.Stderr = logf, logf
@@ -176,6 +204,16 @@ func runOne(ctx context.Context, cfg Config, sc Scenario, run int) (res Result) 
 			}
 		}
 	}()
+
+	if sc.Ready > 0 {
+		cfg.logf("%-18s run %d: waiting for setup to signal ready (up to %s)", sc.Name, run, sc.Ready)
+		start := time.Now()
+		if err := waitReady(ctx, readyFile, sc.Ready, setupDone); err != nil {
+			res.Status, res.Reason = "error", fmt.Sprintf("%v; see %s", err, logPath)
+			return res
+		}
+		cfg.logf("%-18s run %d: setup ready after %s", sc.Name, run, time.Since(start).Round(time.Second))
+	}
 
 	select {
 	case <-ctx.Done():

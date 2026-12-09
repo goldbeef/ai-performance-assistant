@@ -12,10 +12,17 @@
 //	# pid: <pgrep -f pattern>   (passed as -pid and to {pid})
 //	# requires: cmd1 cmd2       (skip the scenario when missing)
 //	# warmup: seconds           (wait after setup before diagnosing)
+//	# ready: seconds            (setup signals when its fault is running; see below)
 //
 // The body defines setup() (starts the fault and keeps running; it is killed
 // with its process group afterwards) and teardown() (undoes system changes;
 // always runs).
+//
+// Setup that prepares data first (writes scratch files, fills caches) cannot
+// know how long that takes: seconds on a fast disk, minutes on a slow one.
+// Such a scenario declares "# ready: N" and creates the file named by the
+// READY_FILE environment variable once the fault is running; the warmup
+// starts then, or after N seconds at most.
 package eval
 
 import (
@@ -51,6 +58,7 @@ type Scenario struct {
 	PIDPattern  string
 	Requires    []string
 	Warmup      time.Duration
+	Ready       time.Duration // 0: setup does not signal readiness
 	Script      string
 }
 
@@ -89,6 +97,12 @@ func Parse(name, content string) (Scenario, error) {
 			sc.PIDPattern = v
 		case "requires":
 			sc.Requires = strings.Fields(v)
+		case "ready":
+			n, err := strconv.Atoi(v)
+			if err != nil || n <= 0 {
+				return sc, fmt.Errorf("%s: bad ready %q", name, v)
+			}
+			sc.Ready = time.Duration(n) * time.Second
 		case "warmup":
 			n, err := strconv.Atoi(v)
 			if err != nil || n < 0 {
