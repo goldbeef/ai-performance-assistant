@@ -127,7 +127,8 @@ func cpuCountersTool() *Tool {
 		Description: "CPU hardware counters (perf stat) for a process or the whole host: IPC (instructions per " +
 			"cycle), cache misses per 1000 instructions and the miss ratio. Use when a process got slower although " +
 			"it is not waiting for CPU, not throttled and not blocked: low IPC with many cache misses means it is " +
-			"stalled on memory (memory-bandwidth or last-level-cache contention from noisy neighbours). Reports " +
+			"stalled on memory (memory-bandwidth or last-level-cache contention from noisy neighbours). Also use it when a " +
+			"process keeps CPUs busy, to tell productive work from stalls (false sharing, contended atomics or locks). Reports " +
 			"clearly when the host has no hardware counters (many VMs).",
 		Params: PIDOptional | Duration, NeedsRoot: true, HeadFrac: 0.8,
 		Run: func(ctx context.Context, e *Env, in Input) (string, error) {
