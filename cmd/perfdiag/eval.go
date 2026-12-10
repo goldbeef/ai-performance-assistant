@@ -31,6 +31,7 @@ func runEval(args []string) error {
 	timeout := fs_.Duration("timeout", 10*time.Minute, "timeout per diagnosis")
 	pause := fs_.Duration("pause", 5*time.Second, "minimum pause between scenarios")
 	settleMax := fs_.Duration("settle", 3*time.Minute, "how long to wait at most between scenarios for the host to settle (PSI avg60 < 10% and load1 < CPUs/2); 0 disables")
+	health := fs_.Bool("health-check", false, "diagnose without the scenario's symptom or PID (health-check mode, as perfdiag with no arguments); grading is unchanged")
 	yes := fs_.Bool("yes", false, "confirm injecting faults into this host (run only on a disposable VM)")
 	fs_.Usage = func() {
 		fmt.Fprintln(fs_.Output(), "usage: perfdiag eval [flags]")
@@ -118,6 +119,7 @@ func runEval(args []string) error {
 	results, runErr := eval.Run(ctx, eval.Config{
 		OutDir: *out, Repeat: *repeat, Timeout: *timeout, Pause: *pause,
 		Diagnose: ag.Diagnose, Judge: judge, Meta: meta, Log: os.Stderr, SettleMax: *settleMax,
+		HealthCheck: *health,
 		// Each diagnosis sees only kernel messages from its own scenario.
 		BeforeScenario: func(t time.Time) { cf.env.LogSince = t },
 	}, scenarios)
@@ -126,6 +128,9 @@ func runEval(args []string) error {
 		start.Format("2006-01-02 15:04"), meta.Host, meta.Kernel, meta.Model, *cf.maxTurns, *cf.maxDur, *repeat)
 	if judge != nil {
 		header += fmt.Sprintf("\n| Judge model | %s / %s (pass at ≥ %d) |", judge.Name(), judge.Model(), eval.JudgePass)
+	}
+	if *health {
+		header += "\n| Mode | health check: no symptom or PID given |"
 	}
 	if *baseline != "" {
 		header += "\n| Baseline | " + *baseline + " |"

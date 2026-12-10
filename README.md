@@ -107,7 +107,7 @@ sudo -E ./perfdiag                    # host-wide health check
 sudo -E ./perfdiag diagnose -pid 1234 # host-wide health check, with a close look at process 1234 and its cgroup
 ```
 
-The health check walks through CPU, memory, disk, network and the kernel log with the USE method and only drills down with eBPF when it finds a suspicious signal. The report is titled "Performance Health Check Report" and has these sections:
+The health check walks through CPU, memory, disk, network, cgroup limits and the kernel log with the USE method and only drills down with eBPF when it finds a suspicious signal. The report is titled "Performance Health Check Report" and has these sections:
 
 - **Health**: a one-line verdict (healthy / at risk / has problems) and why.
 - **Findings**: graded [critical] / [warning] / [note], each with evidence numbers and likely impact.
@@ -290,7 +290,7 @@ The model must support function calling (tool calls), ideally several calls per 
 
 | Tool | Source | Parameters | Purpose |
 | --- | --- | --- | --- |
-| `system_overview` | uptime, uname, nproc, PSI | — | load, kernel, CPU count, cpu/memory/io pressure |
+| `system_overview` | uptime, uname, nproc, PSI, cgroup `cpu.stat` (1 s) | — | load, kernel, CPU count, cpu/memory/io pressure, and the cgroups being throttled by their CPU quota right now (cpu.max, processes in them) |
 | `kernel_log` | dmesg (root) | — | OOM, hung tasks, hardware and network errors |
 | `vmstat` | procps | duration | run queue, memory, swap, IO, context switches |
 | `mpstat` | sysstat | duration | per-CPU utilisation, %steal, %soft |
@@ -611,6 +611,7 @@ sudo $LAB_ROOT/lab setup                              # tools and the lab's smal
 sudo env LAB_ROOT=$LAB_ROOT ./perfdiag eval -list    # list the scenarios
 sudo env LAB_ROOT=$LAB_ROOT ./perfdiag eval -yes -max-turns 8 -max-duration 5 -o eval-base
 sudo env LAB_ROOT=$LAB_ROOT ./perfdiag eval -yes -run 'udp|tcp' -repeat 3 # a subset, 3 runs each, to measure the pass rate
+sudo env LAB_ROOT=$LAB_ROOT ./perfdiag eval -yes -health-check              # no symptom or PID given, as plain `perfdiag`; graded the same
 sudo env LAB_ROOT=$LAB_ROOT ./perfdiag eval -yes -baseline eval-base/results.json   # compare with an earlier run; non-zero exit on regressions
 ```
 

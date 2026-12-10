@@ -20,7 +20,8 @@ func catalog() []*Tool {
 			Name: "system_overview",
 			Description: "Start here. Load averages and uptime, kernel version, CPU count, and Linux PSI " +
 				"(pressure stall information) for cpu/memory/io: the share of time tasks were stalled " +
-				"waiting on each resource over 10s/60s/300s windows. Instant, no sampling.",
+				"waiting on each resource over 10s/60s/300s windows; and the cgroups being throttled by " +
+				"their CPU quota right now (cpu.max, sampled over 1 s), with the processes in them.",
 			Run: func(ctx context.Context, e *Env, in Input) (string, error) {
 				var b strings.Builder
 				for _, c := range []Command{
@@ -44,6 +45,7 @@ func catalog() []*Tool {
 					}
 					fmt.Fprintf(&b, "[%s]\n%s", res, data)
 				}
+				b.WriteString(throttledCgroups(ctx, e))
 				return b.String(), nil
 			},
 		},

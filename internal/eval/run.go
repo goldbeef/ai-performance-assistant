@@ -42,6 +42,9 @@ type Config struct {
 	ProcRoot string
 	// Shell runs scenario scripts; tests replace it.
 	Shell string
+	// HealthCheck diagnoses without the scenario's symptom or PID, as
+	// "perfdiag" with no arguments would; grading is unchanged.
+	HealthCheck bool
 }
 
 // Result is one scenario run.
@@ -250,6 +253,9 @@ func runOne(ctx context.Context, cfg Config, sc Scenario, run int) (res Result) 
 	}
 	symptom := Fill(sc.Symptom, vals)
 	rootCause := Fill(sc.RootCause, vals)
+	if cfg.HealthCheck {
+		symptom, pid = "", 0
+	}
 
 	cfg.logf("%-18s run %d: diagnosing: %q", sc.Name, run, symptom)
 	dctx, cancel := context.WithTimeout(ctx, cfg.Timeout)
