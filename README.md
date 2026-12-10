@@ -2,7 +2,7 @@
 
 Describe a symptom, for example "this service's P99 is jittery". An LLM agent (Claude, or OpenAI and compatible APIs) picks and runs read-only diagnostic tools on the host (sysstat / procps / bcc / bpftrace), follows up on what they show, and finally writes a Markdown diagnosis report.
 
-What is here: a CLI, 22 built-in safe diagnostic tools, timeouts and output truncation, Markdown reports, a monitoring mode that diagnoses intermittent problems automatically, and a fault-injection eval suite.
+What is here: a CLI, 23 built-in safe diagnostic tools, timeouts and output truncation, Markdown reports, a monitoring mode that diagnoses intermittent problems automatically, and a fault-injection eval suite.
 
 ## Contents
 
@@ -51,19 +51,19 @@ make linux                      # builds bin/perfdiag-linux-amd64 and bin/perfdi
 
 ```bash
 # Check the architecture with uname -m on the target first: x86_64 → amd64, aarch64 → arm64
-scp bin/perfdiag-linux-amd64 scenarios/inject.sh <user>@<host>:~/
+scp bin/perfdiag-linux-amd64 <user>@<host>:~/
 
 # VirtualBox VMs usually forward SSH, e.g. host port 1022 → guest port 22:
-scp -P 1022 bin/perfdiag-linux-amd64 scenarios/inject.sh <user>@127.0.0.1:~/
+scp -P 1022 bin/perfdiag-linux-amd64 <user>@127.0.0.1:~/
 ssh -p 1022 <user>@127.0.0.1
 ```
 
 ### 3. Install dependencies, configure a model, run
 
 ```bash
-# Dependencies (Ubuntu/Debian). stress-ng and fio are only needed for the fault scenarios
-sudo apt install -y procps sysstat iproute2 bpfcc-tools bpftrace stress-ng fio
-mv perfdiag-linux-amd64 perfdiag && chmod +x perfdiag inject.sh
+# Dependencies (Ubuntu/Debian)
+sudo apt install -y procps sysstat iproute2 bpfcc-tools bpftrace
+mv perfdiag-linux-amd64 perfdiag && chmod +x perfdiag
 
 # Model backend (pick one). Put it in ~/.bashrc; never paste keys into chats or commit them
 export OPENAI_API_KEY=sk-proj-...   # OpenAI; when only this is set, the openai backend is used
@@ -208,9 +208,11 @@ sudo ./perfdiag tools run process_info '{"pid":1234}'
 
 ### Running a fault scenario by hand (two terminals)
 
+Faults come from [linux-performance-lab](https://github.com/goldbeef/linux-performance-lab) (`sudo ./lab setup` once installs stress-ng, fio and the rest).
+
 ```bash
-# Terminal 1: inject a fault for 300 seconds
-sudo ./inject.sh cpu-saturation 300     # or io-latency, memory-pressure, net-loss, ...; see "Eval" below
+# Terminal 1: inject a fault for 300 seconds (lab list shows all 36)
+sudo ./lab run cpu-saturation -d 300
 
 # Terminal 2: diagnose
 sudo -E ./perfdiag "the service has become slow" -o cpu.md
@@ -600,24 +602,19 @@ So `runqlat`, `biolatency` and `offcpu_profile` fall back to bpftrace implementa
 
 Diagnosis accuracy needs regression tests against reproducible faults. `perfdiag eval` injects faults into the host one by one, runs a diagnosis for each and scores the report. Run it after changing prompts or tools to see whether other scenarios got worse.
 
+**The scenarios live in [linux-performance-lab](https://github.com/goldbeef/linux-performance-lab)**, not in this repository: 35 faults with known root causes across CPU, memory, disk, network and application bugs, plus a no-fault baseline. Each one also has a self-check (`lab verify`) that proves the fault really happens on the host, so a failed diagnosis is not a broken scenario. perfdiag used to ship 17 scenarios of its own; they moved to the lab in 2026-12 so that there is one set to maintain.
+
 ```bash
 # Run as root on a disposable Linux VM; it changes tc, iptables and sysctls and generates load, all restored afterwards
-sudo -E ./perfdiag eval -list                        # list the scenarios
-sudo -E ./perfdiag eval -yes -max-turns 8 -max-duration 5 -o eval-base
-sudo -E ./perfdiag eval -yes -run 'udp|tcp' -repeat 3 # a subset, 3 runs each, to measure the pass rate
-sudo -E ./perfdiag eval -yes -baseline eval-base/results.json   # compare with an earlier run; non-zero exit on regressions
+git clone https://github.com/goldbeef/linux-performance-lab && export LAB_ROOT=$PWD/linux-performance-lab
+sudo $LAB_ROOT/lab setup                              # tools and the lab's small C workloads
+sudo env LAB_ROOT=$LAB_ROOT ./perfdiag eval -list    # list the scenarios
+sudo env LAB_ROOT=$LAB_ROOT ./perfdiag eval -yes -max-turns 8 -max-duration 5 -o eval-base
+sudo env LAB_ROOT=$LAB_ROOT ./perfdiag eval -yes -run 'udp|tcp' -repeat 3 # a subset, 3 runs each, to measure the pass rate
+sudo env LAB_ROOT=$LAB_ROOT ./perfdiag eval -yes -baseline eval-base/results.json   # compare with an earlier run; non-zero exit on regressions
 ```
 
-**17 built-in scenarios** (compiled into the binary; copy one file to the VM and run):
-
-- **CPU**: CPU saturation, cgroup CPU throttling, softirqs concentrated on one CPU (lo RPS mask);
-- **Memory**: cgroup memory reclaim (`MemoryHigh`);
-- **Disk**: IO saturation;
-- **Application**: lock contention, CLOSE_WAIT leak;
-- **Network**:
-  - drops: UDP receive buffer overflow, intermittent UDP bursts, accept queue overflow, netem loss and delay, iptables randomly dropping SYNs, conntrack table full, ARP unreachable;
-  - throughput and latency: misconfigured TCP settings, one slow service port;
-- **No-fault baseline**: checks for false positives.
+Without `LAB_ROOT`, pass `-scenarios <lab>/scenarios`; perfdiag then derives `LAB_ROOT` from it. Reboot the VM before a full run: since-boot counters left by earlier runs are history the healthy baseline should not have to explain.
 
 **Scoring**: a run passes only if all three hold.
 
@@ -627,7 +624,7 @@ sudo -E ./perfdiag eval -yes -baseline eval-base/results.json   # compare with a
 
 **Output**: the `-o` directory holds each run's full diagnosis report, setup log, `results.json`, and `summary.md` (pass rate, mean judge score, time, tokens, and regressions/improvements against a baseline).
 
-**Adding a scenario**: create a `.sh` file in `internal/eval/scenarios/`. The `# key: value` header holds the symptom, root cause, `expect`, `tools`, `pid` (a pgrep pattern), `requires`, `warmup` and `ready`; the body defines `setup()` (starts the fault and keeps running; its whole process group is killed at the end) and `teardown()` (undoes system changes; runs on success, failure and Ctrl-C). The symptom can use `{pid}` or `{function_name}` placeholders, replaced at run time by the PID or the output of the script function of that name. If setup prepares data before the fault starts (writes files, fills caches), declare `# ready: N` and have setup `touch "$READY_FILE"` once the fault is running: perfdiag waits for that (at most N seconds) before the warmup, since a fixed warmup is too short on a slow disk and wasteful on a fast one. `-scenarios <dir>` reads scenarios from disk without rebuilding.
+**Adding a scenario**: add a `.sh` file to the lab's `scenarios/` (its README describes the lab-only `#@` lines and `verify()`). The `# key: value` header holds the symptom, root cause, `expect`, `tools`, `pid` (a pgrep pattern), `requires`, `warmup` and `ready`; the body defines `setup()` (starts the fault and keeps running; its whole process group is killed at the end) and `teardown()` (undoes system changes; runs on success, failure and Ctrl-C). The symptom can use `{pid}` or `{function_name}` placeholders, replaced at run time by the PID or the output of the script function of that name. If setup prepares data before the fault starts (writes files, fills caches), declare `# ready: N` and have setup `touch "$READY_FILE"` once the fault is running: perfdiag waits for that (at most N seconds) before the warmup, since a fixed warmup is too short on a slow disk and wasteful on a fast one. Any directory of such files works with `-scenarios <dir>`.
 
 **First round** (2026-12-05, arm64 VM, kernel 6.8, gpt-5 for both diagnosis and judge, `-max-turns 8 -max-duration 5`, scenario texts in Chinese at the time): **13 / 16 passed** in 29 minutes, 750k tokens (47k per scenario on average). Of the 13 passes, 12 scored 10 and slow-peer 9.
 
@@ -641,8 +638,6 @@ Two kinds of fixes followed:
 **Verification after the fixes**: the 3 scenarios, 2 runs each, **6 / 6 passed**, all marked as improvements against the baseline. Judge scores: healthy 10 and 9, arp-unreachable 8 and 9, lock-contention 8 and 8; 280k tokens, 13 minutes. lock-contention still loses points for not naming "sleeping while holding the lock", because eBPF only sees C-level stacks.
 
 During verification the OpenAI credits ran out (HTTP 429), which improved the framework too: a diagnosis that fails before its first tool call is recorded as an error (environment or API problem), counted neither as a failure nor as a regression, and two in a row abort the whole eval.
-
-`scenarios/inject.sh` is still there for injecting faults by hand and watching a diagnosis yourself.
 
 ### Measured results
 

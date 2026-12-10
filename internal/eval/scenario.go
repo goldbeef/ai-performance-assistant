@@ -26,10 +26,11 @@
 package eval
 
 import (
-	"embed"
 	"fmt"
 	"io/fs"
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -37,14 +38,36 @@ import (
 	"time"
 )
 
-//go:embed scenarios/*.sh
-var builtin embed.FS
+// LabURL is where the scenarios live: perfdiag ships none of its own.
+const LabURL = "https://github.com/goldbeef/linux-performance-lab"
 
-// Builtin returns the scenarios shipped in the binary.
-func Builtin() fs.FS {
-	sub, _ := fs.Sub(builtin, "scenarios")
-	return sub
+// ResolveDir picks the scenario directory: dir when given, otherwise
+// $LAB_ROOT/scenarios. Lab scenarios source $LAB_ROOT/lib/scenario.sh, so
+// labRoot is also returned when LAB_ROOT is unset but dir sits in a lab
+// checkout (<lab>/scenarios next to <lab>/lib/scenario.sh); the caller exports
+// it for setup and teardown.
+func ResolveDir(dir string) (scenarioDir, labRoot string, err error) {
+	env := os.Getenv("LAB_ROOT")
+	if dir == "" {
+		if env == "" {
+			return "", "", fmt.Errorf("no scenarios: pass -scenarios <dir>, or set LAB_ROOT to a linux-performance-lab checkout (%s)", LabURL)
+		}
+		dir = filepath.Join(env, "scenarios")
+	}
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		return "", "", fmt.Errorf("scenario directory %s: not found", dir)
+	}
+	if env == "" {
+		if abs, err := filepath.Abs(dir); err == nil {
+			if root := filepath.Dir(abs); fileExists(filepath.Join(root, "lib", "scenario.sh")) {
+				labRoot = root
+			}
+		}
+	}
+	return dir, labRoot, nil
 }
+
+func fileExists(p string) bool { st, err := os.Stat(p); return err == nil && !st.IsDir() }
 
 // Scenario is one fault-injection case.
 type Scenario struct {

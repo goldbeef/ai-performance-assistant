@@ -5,7 +5,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/signal"
 	"regexp"
@@ -23,7 +22,7 @@ func runEval(args []string) error {
 	cf := addCommonFlags(fs_)
 	runRe := fs_.String("run", "", "only run scenarios whose name matches this regexp")
 	list := fs_.Bool("list", false, "list the scenarios and exit")
-	dir := fs_.String("scenarios", "", "read scenarios (*.sh) from a directory instead of the built-in ones")
+	dir := fs_.String("scenarios", "", "scenario directory (default $LAB_ROOT/scenarios; the scenarios live in linux-performance-lab)")
 	out := fs_.String("o", "", "results directory (default eval-<time>)")
 	repeat := fs_.Int("repeat", 1, "runs per scenario (model output varies; repeat to measure the pass rate)")
 	baseline := fs_.String("baseline", "", "results.json of an earlier run, to compare against and flag regressions")
@@ -45,11 +44,15 @@ func runEval(args []string) error {
 		return fmt.Errorf("eval takes no positional arguments: %q", fs_.Args())
 	}
 
-	var src fs.FS = eval.Builtin()
-	if *dir != "" {
-		src = os.DirFS(*dir)
+	scenarioDir, labRoot, err := eval.ResolveDir(*dir)
+	if err != nil {
+		return err
 	}
-	scenarios, err := eval.Load(src)
+	if labRoot != "" {
+		// Lab scenarios find their shared library through LAB_ROOT.
+		os.Setenv("LAB_ROOT", labRoot)
+	}
+	scenarios, err := eval.Load(os.DirFS(scenarioDir))
 	if err != nil {
 		return err
 	}

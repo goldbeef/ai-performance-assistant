@@ -15,13 +15,31 @@ import (
 	"github.com/goldbeef/ai-performance-assistant/internal/llm"
 )
 
-func TestBuiltinScenariosParse(t *testing.T) {
-	scs, err := Load(Builtin())
+// labScenarios finds a linux-performance-lab checkout: $LAB_ROOT, or a
+// sibling of this repository. The scenarios live there.
+func labScenarios(t *testing.T) string {
+	t.Helper()
+	for _, root := range []string{os.Getenv("LAB_ROOT"), filepath.Join("..", "..", "..", "linux-performance-lab")} {
+		if root == "" {
+			continue
+		}
+		if dir := filepath.Join(root, "scenarios"); fileExists(filepath.Join(root, "lib", "scenario.sh")) {
+			return dir
+		}
+	}
+	t.Skip("no linux-performance-lab checkout (set LAB_ROOT)")
+	return ""
+}
+
+// The lab's scenarios must keep parsing with this eval: the header format is
+// shared between the two repositories.
+func TestLabScenariosParse(t *testing.T) {
+	scs, err := Load(os.DirFS(labScenarios(t)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(scs) < 15 {
-		t.Errorf("only %d builtin scenarios", len(scs))
+	if len(scs) < 30 {
+		t.Errorf("only %d lab scenarios", len(scs))
 	}
 	names := map[string]bool{}
 	for _, sc := range scs {
@@ -35,6 +53,34 @@ func TestBuiltinScenariosParse(t *testing.T) {
 	}
 	if !names["healthy"] {
 		t.Error("the no-fault baseline (false-positive check) must exist")
+	}
+}
+
+func TestResolveDir(t *testing.T) {
+	lab := t.TempDir()
+	os.MkdirAll(filepath.Join(lab, "lib"), 0o755)
+	os.MkdirAll(filepath.Join(lab, "scenarios"), 0o755)
+	os.WriteFile(filepath.Join(lab, "lib", "scenario.sh"), nil, 0o644)
+
+	t.Setenv("LAB_ROOT", "")
+	if _, _, err := ResolveDir(""); err == nil || !strings.Contains(err.Error(), "linux-performance-lab") {
+		t.Errorf("no dir, no LAB_ROOT: %v", err)
+	}
+	dir, root, err := ResolveDir(filepath.Join(lab, "scenarios"))
+	if err != nil || dir != filepath.Join(lab, "scenarios") || root != lab {
+		t.Errorf("lab dir without LAB_ROOT: %s %s %v (want LAB_ROOT derived)", dir, root, err)
+	}
+	other := t.TempDir()
+	if _, root, err := ResolveDir(other); err != nil || root != "" {
+		t.Errorf("plain dir: root %q, %v", root, err)
+	}
+	if _, _, err := ResolveDir(filepath.Join(other, "missing")); err == nil {
+		t.Error("missing dir: want an error")
+	}
+
+	t.Setenv("LAB_ROOT", lab)
+	if dir, root, err := ResolveDir(""); err != nil || dir != filepath.Join(lab, "scenarios") || root != "" {
+		t.Errorf("LAB_ROOT set: %s %q %v", dir, root, err)
 	}
 }
 
@@ -262,7 +308,8 @@ func TestSettle(t *testing.T) {
 }
 
 func TestHealthyRunsFirst(t *testing.T) {
-	scs, _ := Load(Builtin())
+	sc := "# root_cause: x\n# expect: y\nsetup() { :; }\nteardown() { :; }\n"
+	scs, _ := Load(fstest.MapFS{"a.sh": {Data: []byte(sc)}, "healthy.sh": {Data: []byte(sc)}, "z.sh": {Data: []byte(sc)}})
 	if scs[0].Name != "healthy" {
 		t.Errorf("first scenario = %s", scs[0].Name)
 	}
