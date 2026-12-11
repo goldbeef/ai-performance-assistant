@@ -41,7 +41,7 @@ func freeMemory(ctx context.Context, e *Env, in Input) (string, error) {
 	mem := parseKV(string(raw))
 
 	vmPath := filepath.Join(e.ProcRoot, "vmstat")
-	var before, after map[string]int64
+	var before, after, memAfter map[string]int64
 	if data, err := os.ReadFile(vmPath); err == nil {
 		before = parseKV(string(data))
 		start := time.Now()
@@ -50,6 +50,9 @@ func freeMemory(ctx context.Context, e *Env, in Input) (string, error) {
 		}
 		if data, err := os.ReadFile(vmPath); err == nil {
 			after = parseKV(string(data))
+		}
+		if data, err := os.ReadFile(filepath.Join(e.ProcRoot, "meminfo")); err == nil {
+			memAfter = parseKV(string(data))
 		}
 		in.Duration = max(1, int(time.Since(start).Round(time.Second).Seconds()))
 	}
@@ -62,6 +65,8 @@ func freeMemory(ctx context.Context, e *Env, in Input) (string, error) {
 	b.WriteString(pageCacheAnalysis(mem, before, after, in.Duration, dirty, os.Getpagesize()))
 	b.WriteString("\n")
 	b.WriteString(directReclaimAnalysis(mem, before, after, in.Duration, zones, string(psi), os.Getpagesize()))
+	b.WriteString("\n")
+	b.WriteString(slabAnalysis(mem, memAfter, in.Duration, readSlab(e)))
 	b.WriteString("\n# /proc/meminfo\n")
 	b.Write(raw)
 	return b.String(), nil

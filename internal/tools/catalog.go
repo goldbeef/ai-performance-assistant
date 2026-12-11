@@ -130,7 +130,9 @@ func catalog() []*Tool {
 				"The analysis splits the file cache into Active(file)/Inactive(file), shows what is not cheap " +
 				"to drop (Shmem/tmpfs, dirty+writeback vs. vm.dirty_* thresholds, mapped pages), and measures " +
 				"reclaim over the window from /proc/vmstat: workingset refaults (cache thrashing), kswapd vs. " +
-				"direct reclaim scans, activate/deactivate, major faults, with flagged signals.",
+				"direct reclaim scans, activate/deactivate, major faults, with flagged signals; and kernel slab " +
+				"memory (not in any process): its share of RAM and growth, the largest /proc/slabinfo caches and " +
+				"negative dentries.",
 			Params: Duration,
 			Run:    freeMemory,
 		},
