@@ -24,7 +24,8 @@ func catalog() []*Tool {
 				"their CPU quota right now (cpu.max, sampled over 1 s), with the processes in them; the cgroups " +
 				"with an IO limit (io.max) and how close their read/write rates are to it; and the " +
 				"processes whose threads queue on futexes while switching often (lock contention candidates, " +
-				"invisible in CPU and PSI because the waiters sleep).",
+				"invisible in CPU and PSI because the waiters sleep); and the processes near their open-file " +
+				"limit (RLIMIT_NOFILE), with fd growth and what the fds point to, plus host-wide file handles.",
 			Run: func(ctx context.Context, e *Env, in Input) (string, error) {
 				var b strings.Builder
 				for _, c := range []Command{
@@ -49,12 +50,14 @@ func catalog() []*Tool {
 					fmt.Fprintf(&b, "[%s]\n%s", res, data)
 				}
 				// The scans sample over the same window, side by side.
-				locks, ios := make(chan string, 1), make(chan string, 1)
+				locks, ios, fds := make(chan string, 1), make(chan string, 1), make(chan string, 1)
 				go func() { locks <- lockWaiters(ctx, e) }()
 				go func() { ios <- ioThrottledCgroups(ctx, e) }()
+				go func() { fds <- fdLimitProcs(ctx, e) }()
 				b.WriteString(throttledCgroups(ctx, e))
 				b.WriteString(<-ios)
 				b.WriteString(<-locks)
+				b.WriteString(<-fds)
 				return b.String(), nil
 			},
 		},
@@ -201,7 +204,7 @@ func catalog() []*Tool {
 			Name: "process_info",
 			Description: "Details of one process: /proc/<pid>/status (state, threads, RSS, " +
 				"voluntary/nonvoluntary context switches), selected limits, scheduler stats, open fd " +
-				"count, and its cgroup's CPU throttling (cpu.stat nr_throttled/throttled_usec, cpu.max), " +
+				"count and what the fds point to (files by path, sockets, pipes), and its cgroup's CPU throttling (cpu.stat nr_throttled/throttled_usec, cpu.max), " +
 				"memory usage/limit/events and PSI. Use for containers and Kubernetes pods.",
 			Params: PIDRequired,
 			Run:    processInfo,
@@ -425,8 +428,11 @@ func processInfo(ctx context.Context, e *Env, in Input) (string, error) {
 		}
 		b.WriteString(strings.Join(lines, "\n") + "\n")
 	}
-	if ents, err := os.ReadDir(filepath.Join(pdir, "fd")); err == nil {
-		fmt.Fprintf(&b, "\n# open fds: %d\n", len(ents))
+	if n, ok := countFDs(e.ProcRoot, strconv.Itoa(in.PID)); ok {
+		fmt.Fprintf(&b, "\n# open fds: %d\n", n)
+		if t := fdTargets(e.ProcRoot, strconv.Itoa(in.PID), 8); t != "" {
+			b.WriteString("fds point to: " + t + "\n")
+		}
 	}
 
 	cg, err := read("cgroup")

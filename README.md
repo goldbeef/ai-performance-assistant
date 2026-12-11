@@ -290,7 +290,7 @@ The model must support function calling (tool calls), ideally several calls per 
 
 | Tool | Source | Parameters | Purpose |
 | --- | --- | --- | --- |
-| `system_overview` | uptime, uname, nproc, PSI, cgroup `cpu.stat`, `io.max`/`io.stat` and per-thread context switches + wchan (1 s) | — | load, kernel, CPU count, cpu/memory/io pressure, the cgroups being throttled by their CPU quota right now (cpu.max, processes in them), the cgroups with an IO limit (io.max) and their read/write rates against it (a warning when one runs at the limit or stalls on IO), and processes whose threads queue on futexes while switching often (lock contention candidates, invisible in CPU and PSI) |
+| `system_overview` | uptime, uname, nproc, PSI, cgroup `cpu.stat`, `io.max`/`io.stat`, per-thread context switches + wchan, per-process `FDSize`/`limits`/`fd` (1 s) | — | load, kernel, CPU count, cpu/memory/io pressure, the cgroups being throttled by their CPU quota right now (cpu.max, processes in them), the cgroups with an IO limit (io.max) and their read/write rates against it (a warning when one runs at the limit or stalls on IO), processes whose threads queue on futexes while switching often (lock contention candidates, invisible in CPU and PSI), and processes at or near their open-file limit (RLIMIT_NOFILE) with fd growth and what the fds point to, plus host-wide file handles against fs.file-max |
 | `kernel_log` | dmesg (root) | — | OOM, hung tasks, hardware and network errors |
 | `vmstat` | procps | duration | run queue, memory, swap, IO, context switches |
 | `mpstat` | sysstat | duration | per-CPU utilisation, %steal, %soft |
@@ -305,7 +305,7 @@ The model must support function calling (tool calls), ideally several calls per 
 | `cpu_irq` | /proc/interrupts, /proc/softirqs, /proc/stat (two samples) + /proc/irq/*/smp_affinity_list + NIC queues and rps_cpus + cpufreq, thermal | duration | whether interrupt and softirq work piles onto one CPU: per-CPU hardirq/softirq time, softirq rates by type (NET_RX, TIMER, BLOCK…) and CPU, the busiest hardware IRQs and their affinity, NIC queue count, RPS masks (incl. lo), irqbalance; CPU current vs max frequency, governor, frequency caps, thermal throttling counters |
 | `cpu_counters` | perf stat (cycles, instructions, cache-references, cache-misses, task-clock) | pid?, duration | IPC and cache misses per 1000 instructions for a process or the host: whether slow code is stalled on memory (memory-bandwidth / last-level-cache contention). Says so plainly when the host has no hardware counters (many VMs) |
 | `drop_reasons` | bpftrace (tracepoint `skb:kfree_skb`) | duration, top_n | counts every packet the kernel drops: by drop reason (5.17+, e.g. NETFILTER_DROP, SOCKET_RCVBUFF, NEIGH_FAILED), dropping kernel function and protocol, with an explanation of each reason; covers drop paths that have no counter |
-| `process_info` | /proc + cgroup | pid | process state, limits, sched, fds, cgroup CPU throttling and memory limits |
+| `process_info` | /proc + cgroup | pid | process state, limits, sched, fd count and what the fds point to (grouped by file path, socket, pipe), cgroup CPU throttling and memory limits |
 | `runqlat` | bcc, falling back to bpftrace | pid?, duration | scheduler run-queue latency histogram |
 | `biolatency` | bcc, falling back to bpftrace | duration | per-disk block IO latency histogram |
 | `cpu_profile` | bcc profile (eBPF) | pid?, duration, top_n | on-CPU flame-graph data, aggregated into top processes/functions/stacks |
