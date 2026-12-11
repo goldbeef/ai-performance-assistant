@@ -48,6 +48,10 @@ func lookupTracepoints(sysRoot string) []string {
 	return lookupFallback
 }
 
+// The script does not clear @fn before exiting: on bpftrace 0.14 clear()
+// races with probes still updating the map on other CPUs and aborts the run
+// ("Could not clear map"), losing every count. The few entries left are
+// printed and ignored by the parser.
 func failedLookupsScript(syscalls []string, pid, dur int) string {
 	var enter, exit []string
 	for _, s := range syscalls {
@@ -60,7 +64,7 @@ func failedLookupsScript(syscalls []string, pid, dur int) string {
 	}
 	return fmt.Sprintf(`%s %s{ @fn[tid] = args->filename; }
 %s /@fn[tid]/ { if (args->ret == -2) { @enoent[comm, pid] = count(); @ex[comm, pid] = str(@fn[tid]); } delete(@fn[tid]); }
-interval:s:%d { clear(@fn); exit(); }
+interval:s:%d { exit(); }
 `, strings.Join(enter, ","), filter, strings.Join(exit, ","), dur)
 }
 

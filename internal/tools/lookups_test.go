@@ -13,7 +13,7 @@ func TestFailedLookupsScript(t *testing.T) {
 	for _, want := range []string{
 		"tracepoint:syscalls:sys_enter_openat,tracepoint:syscalls:sys_enter_newfstatat { @fn[tid] = args->filename; }",
 		"tracepoint:syscalls:sys_exit_openat,tracepoint:syscalls:sys_exit_newfstatat /@fn[tid]/",
-		"args->ret == -2", "interval:s:5 { clear(@fn); exit(); }",
+		"args->ret == -2", "interval:s:5 { exit(); }",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q in:\n%s", want, s)
@@ -42,6 +42,7 @@ func TestLookupTracepoints(t *testing.T) {
 const failedLookupsOut = `Attaching 18 probes...
 
 
+@fn[4101]: 281473684
 @enoent[bash, 4101]: 412000
 @enoent[python3, 77]: 12
 @enoent[sleep, 900]: 2
