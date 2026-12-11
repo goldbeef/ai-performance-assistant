@@ -268,6 +268,14 @@ func pageCacheAnalysis(mem, before, after map[string]int64, dur int, dirty dirty
 	if cached > 0 && shmem*4 > cached && shmem*100 > total*5 {
 		add("info", "Shmem is %s of Cached (%s MB): that part of buff/cache is tmpfs/shared memory and cannot be dropped; trust MemAvailable, not free's buff/cache", pct(shmem, cached), mb(shmem))
 	}
+	// A throttle threshold under 1% of RAM is a misconfiguration: the default
+	// vm.dirty_ratio=20 allows a fifth of dirtyable memory. Dirty+Writeback
+	// swings around such a small limit, so a snapshot cannot tell how often
+	// writers hit it: always warn.
+	if dirty.ok && hardKB > 0 && hardKB*100 < total {
+		add("warn", "the dirty throttle threshold is only %s MB (%s of RAM; the default vm.dirty_ratio=20 would allow about %s MB): buffered writers are throttled in balance_dirty_pages almost at once and wait (IO PSI, off-CPU in balance_dirty_pages) although memory is free. The vm.dirty_* setting is the cause of such write stalls, not the disk; raise vm.dirty_bytes or go back to vm.dirty_ratio",
+			mb(hardKB), pct(hardKB, total), mb(20*(mem["MemFree"]+fileLRU)/100))
+	}
 	if dirty.ok && hardKB > 0 {
 		switch {
 		case dirtyKB+wbKB >= hardKB*8/10:

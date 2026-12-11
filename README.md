@@ -290,13 +290,13 @@ The model must support function calling (tool calls), ideally several calls per 
 
 | Tool | Source | Parameters | Purpose |
 | --- | --- | --- | --- |
-| `system_overview` | uptime, uname, nproc, PSI, cgroup `cpu.stat` and per-thread context switches + wchan (1 s) | — | load, kernel, CPU count, cpu/memory/io pressure, the cgroups being throttled by their CPU quota right now (cpu.max, processes in them), and processes whose threads queue on futexes while switching often (lock contention candidates, invisible in CPU and PSI) |
+| `system_overview` | uptime, uname, nproc, PSI, cgroup `cpu.stat`, `io.max`/`io.stat` and per-thread context switches + wchan (1 s) | — | load, kernel, CPU count, cpu/memory/io pressure, the cgroups being throttled by their CPU quota right now (cpu.max, processes in them), the cgroups with an IO limit (io.max) and their read/write rates against it (a warning when one runs at the limit or stalls on IO), and processes whose threads queue on futexes while switching often (lock contention candidates, invisible in CPU and PSI) |
 | `kernel_log` | dmesg (root) | — | OOM, hung tasks, hardware and network errors |
 | `vmstat` | procps | duration | run queue, memory, swap, IO, context switches |
 | `mpstat` | sysstat | duration | per-CPU utilisation, %steal, %soft |
 | `pidstat` | sysstat | pid?, duration | per-process/thread CPU, IO, voluntary/involuntary switches |
 | `iostat` | sysstat | duration | per-disk IOPS, throughput, await, queue, %util |
-| `free_memory` | free + /proc/meminfo + /proc/vmstat | duration | available memory plus page cache analysis: Active/Inactive(file) breakdown, what cannot be freed directly (Shmem, dirty, mapped), reclaim activity (refaults, kswapd and direct reclaim, major faults); kernel slab memory (share of RAM, growth, largest `/proc/slabinfo` caches, negative dentries) |
+| `free_memory` | free + /proc/meminfo + /proc/vmstat | duration | available memory plus page cache analysis: Active/Inactive(file) breakdown, what cannot be freed directly (Shmem, dirty, mapped), dirty throttle thresholds (a warning when vm.dirty_* is set far below the default), reclaim activity (refaults, kswapd and direct reclaim, major faults); kernel slab memory (share of RAM, growth, largest `/proc/slabinfo` caches, negative dentries) |
 | `net_dev` | sar -n DEV | duration | NIC throughput |
 | `tcp_stats` | /proc/net/tcp{,6} + sar -n TCP,ETCP + ss -s | duration | connection-state analysis (TIME_WAIT port exhaustion, CLOSE_WAIT leaks, SYN_SENT pile-ups), connection rates, retransmits |
 | `net_drops` | /sys/class/net stats + ethtool -S/-g + tc -s qdisc + softnet_stat + /proc/net/snmp, netstat (the source of `netstat -s`) + conntrack stats + iptables-save -c / nft | duration | locates drops and errors by layer: NIC ring overflow, physical errors, qdisc drops and shaping (incl. netem), kernel backlog, UDP buffer overflow, TCP retransmission rate, accept queue overflow, socket memory, conntrack table full, firewall-rule drops; names the socket/process for UDP drops |

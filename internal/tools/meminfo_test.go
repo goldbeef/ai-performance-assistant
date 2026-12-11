@@ -106,6 +106,26 @@ func TestPageCacheDirtyAndShmem(t *testing.T) {
 	}
 }
 
+func TestPageCacheTinyDirtyLimit(t *testing.T) {
+	mem := parseKV(healthyMeminfo)
+	tiny := dirtyLimits{Bytes: 8 << 20, BackgroundBytes: 4 << 20, ok: true} // ratios read 0 once *_bytes is set
+	mem["Dirty"], mem["Writeback"] = 3600, 4052
+	out := pageCacheAnalysis(mem, nil, nil, 5, tiny, 4096)
+	want := "[warn] the dirty throttle threshold is only 8 MB (0.2% of RAM; the default vm.dirty_ratio=20 would allow about 546 MB)"
+	if !strings.Contains(squash(out), squash(want)) {
+		t.Errorf("missing %q in:\n%s", want, out)
+	}
+	// A snapshot between bursts still warns: the limit itself is the problem.
+	mem["Dirty"], mem["Writeback"] = 0, 0
+	if out := pageCacheAnalysis(mem, nil, nil, 5, tiny, 4096); !strings.Contains(out, "[warn] the dirty throttle threshold is only 8 MB") {
+		t.Errorf("tiny limit between bursts should still warn:\n%s", out)
+	}
+	// The default 20% must not trigger it (TestPageCacheHealthy checks no warn).
+	if out := pageCacheAnalysis(mem, nil, nil, 5, defaultDirty, 4096); strings.Contains(out, "threshold is only") {
+		t.Errorf("default limits flagged:\n%s", out)
+	}
+}
+
 func TestPageCacheOldKernelCounters(t *testing.T) {
 	// Kernels before 5.9 only have workingset_refault (no _file suffix).
 	before := map[string]int64{"workingset_refault": 0}

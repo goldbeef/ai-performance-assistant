@@ -21,7 +21,8 @@ func catalog() []*Tool {
 			Description: "Start here. Load averages and uptime, kernel version, CPU count, and Linux PSI " +
 				"(pressure stall information) for cpu/memory/io: the share of time tasks were stalled " +
 				"waiting on each resource over 10s/60s/300s windows; and the cgroups being throttled by " +
-				"their CPU quota right now (cpu.max, sampled over 1 s), with the processes in them; and the " +
+				"their CPU quota right now (cpu.max, sampled over 1 s), with the processes in them; the cgroups " +
+				"with an IO limit (io.max) and how close their read/write rates are to it; and the " +
 				"processes whose threads queue on futexes while switching often (lock contention candidates, " +
 				"invisible in CPU and PSI because the waiters sleep).",
 			Run: func(ctx context.Context, e *Env, in Input) (string, error) {
@@ -47,10 +48,12 @@ func catalog() []*Tool {
 					}
 					fmt.Fprintf(&b, "[%s]\n%s", res, data)
 				}
-				// Both scans sample over the same window, side by side.
-				locks := make(chan string, 1)
+				// The scans sample over the same window, side by side.
+				locks, ios := make(chan string, 1), make(chan string, 1)
 				go func() { locks <- lockWaiters(ctx, e) }()
+				go func() { ios <- ioThrottledCgroups(ctx, e) }()
 				b.WriteString(throttledCgroups(ctx, e))
+				b.WriteString(<-ios)
 				b.WriteString(<-locks)
 				return b.String(), nil
 			},
