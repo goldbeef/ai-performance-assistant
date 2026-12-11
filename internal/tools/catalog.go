@@ -345,6 +345,7 @@ func catalog() []*Tool {
 			Run: cpuIRQ,
 		},
 		cpuCountersTool(),
+		failedLookupsTool(),
 	}
 }
 

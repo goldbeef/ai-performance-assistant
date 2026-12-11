@@ -127,7 +127,7 @@ func slabAnalysis(before, after map[string]int64, dur int, in slabInputs) string
 		add("warn", "slab cache %s alone holds %.1f%% of RAM (%.0f MB, %d objects)", c.name, p, float64(c.bytes)/(1<<20), c.objs)
 	}
 	if haveDent && dent.negative >= 1000000 {
-		add("warn", "%d negative dentries: something looks up millions of file names that do not exist (unique temp names, failed stat/open in a loop, PATH or library searches); they are reclaimable but slow lookups, directory removal and unmount, and shrinking them can stall", dent.negative)
+		add("warn", "%d negative dentries: something looks up millions of file names that do not exist (unique temp names, failed stat/open in a loop, PATH or library searches); they are reclaimable but slow lookups, directory removal and unmount, and shrinking them can stall; failed_lookups shows who", dent.negative)
 	}
 	if grew && growU >= 1 {
 		add("warn", "unreclaimable slab is growing at %.1f MB/s: a possible kernel memory leak (or sockets, page tables, kernel stacks piling up); watch which cache grows", growU)
