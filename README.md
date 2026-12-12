@@ -82,7 +82,7 @@ echo "disk writes are slow" | sudo -E ./perfdiag -
 ./perfdiag -no-bpf "the machine feels sluggish"
 
 # Control cost: a cheaper model, fewer turns, shorter sampling windows
-sudo -E ./perfdiag -model gpt-5-mini -max-turns 8 -max-duration 5 "CPU is high"
+sudo -E ./perfdiag -model gpt-5.1 -max-turns 8 -max-duration 5 "CPU is high"
 ```
 
 By default the report goes to `perfdiag-report-<time>.md` in the current directory, and the conclusion is also printed to the terminal. The report is written in the language of your symptom description.
@@ -240,7 +240,7 @@ Common flags (`perfdiag diagnose -h` lists them all):
 | `-pid` | — | suspected process |
 | `-context` | — | extra context: service type, recent changes, numbers from dashboards |
 | `-provider` | `auto` | `anthropic` / `openai`; auto: openai when only `OPENAI_API_KEY` is set, otherwise anthropic |
-| `-model` | per backend | anthropic: `claude-opus-5-5`; openai: `$OPENAI_MODEL`, or `gpt-5` when unset |
+| `-model` | per backend | anthropic: `claude-opus-5-5`; openai: `$OPENAI_MODEL`, or `gpt-5.1` when unset (`gpt-5` was shut down on 2026-12-11; newer models such as gpt-5.4+ and gpt-6.x reject function tools together with reasoning on the Chat Completions API that perfdiag uses, unless `-effort none`) |
 | `-base-url` | `$OPENAI_BASE_URL` | API base URL for the openai backend, for compatible APIs |
 | `-effort` | per backend | anthropic: low…max, default high; openai: sent as `reasoning_effort`, not sent by default (non-reasoning models reject it) |
 | `-max-turns` | 15 | model turn limit; the last turn is forced to write the report |
@@ -277,7 +277,7 @@ symptom ──► LLM (tool use, adaptive thinking)
 ```bash
 # OpenAI
 export OPENAI_API_KEY=sk-...
-sudo -E ./perfdiag "API P99 is jittery" -model gpt-5 -effort medium
+sudo -E ./perfdiag "API P99 is jittery" -model gpt-5.1 -effort medium
 
 # DeepSeek / Qwen / local vLLM, Ollama and other compatible APIs
 sudo -E ./perfdiag -provider openai -base-url https://api.deepseek.com/v1 -model deepseek-chat "disk writes are slow"

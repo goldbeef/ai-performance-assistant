@@ -19,7 +19,7 @@ import (
 
 const (
 	DefaultBaseURL = "https://api.openai.com/v1"
-	DefaultModel   = "gpt-5"
+	DefaultModel   = "gpt-5.1"
 )
 
 // Config configures the provider.
