@@ -518,6 +518,8 @@ func tcpStateAnalysis(procRoot string, before, after tcpSnap) string {
 // window, then sar and ss -s.
 func tcpStats(ctx context.Context, e *Env, in Input) (string, error) {
 	before := takeTCPSnap(e.ProcRoot)
+	ssBefore, ok1 := ssSnapshot(ctx, e)
+	t0 := time.Now()
 	sarOut, sarErr := runOne(ctx, e, sampled([]string{"sar"}, in.Duration, "-n", "TCP,ETCP", "1", strconv.Itoa(in.Duration)))
 	if sarErr != nil && sarOut == "" && ctx.Err() == nil {
 		// sar missing: still wait so the state snapshots span the window.
@@ -526,9 +528,12 @@ func tcpStats(ctx context.Context, e *Env, in Input) (string, error) {
 		}
 	}
 	after := takeTCPSnap(e.ProcRoot)
+	ssAfter, ok2 := ssSnapshot(ctx, e)
+	secs := time.Since(t0).Seconds()
 
 	var b strings.Builder
 	b.WriteString(tcpStateAnalysis(e.ProcRoot, before, after))
+	b.WriteString(tcpLimitAnalysis(e.ProcRoot, ssBefore, ssAfter, secs, ok1 && ok2))
 	b.WriteString("\n# sar -n TCP,ETCP\n")
 	if sarErr != nil {
 		fmt.Fprintf(&b, "sar: %v\n", sarErr)

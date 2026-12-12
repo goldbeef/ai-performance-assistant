@@ -158,7 +158,9 @@ func catalog() []*Tool {
 				"and after the window (count per state; TIME_WAIT by destination vs ip_local_port_range for " +
 				"ephemeral-port exhaustion, vs tcp_max_tw_buckets, and the short-connection rate; CLOSE_WAIT by " +
 				"owning process and port, how many lasted the whole window and how many were added (leak); " +
-				"SYN_SENT/SYN_RECV/FIN_WAIT pile-ups), then sar -n TCP,ETCP 1 (opens/s, retrans/s, segment " +
+				"SYN_SENT/SYN_RECV/FIN_WAIT pile-ups); the connections limited by a buffer during the window " +
+				"(ss -tinmp: sending time spent rwnd_limited or sndbuf_limited, full send or receive buffers) and " +
+				"tcp_rmem/tcp_wmem maxima far below the defaults; then sar -n TCP,ETCP 1 (opens/s, retrans/s, segment " +
 				"errors) and the ss -s summary.",
 			Params:   Duration,
 			HeadFrac: 0.6,
