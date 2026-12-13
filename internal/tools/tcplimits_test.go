@@ -60,3 +60,25 @@ func TestTCPLimitAnalysisHealthy(t *testing.T) {
 		t.Errorf("ss failure not reported:\n%s", out)
 	}
 }
+
+func TestTCPLimitWindowScalingOff(t *testing.T) {
+	env := testEnv(t, &fakeRunner{})
+	writeFile(t, env.ProcRoot, "sys/net/ipv4/tcp_window_scaling", "0\n")
+	writeFile(t, env.ProcRoot, "sys/net/ipv4/tcp_moderate_rcvbuf", "0\n")
+	writeFile(t, env.ProcRoot, "sys/net/ipv4/tcp_rmem", "4096\t87380\t262144\n")
+	writeFile(t, env.ProcRoot, "sys/net/ipv4/tcp_wmem", "4096\t16384\t4194304\n")
+	noWS := func(s string) string { return strings.ReplaceAll(s, "wscale:7,7 ", "") }
+	out := tcpLimitAnalysis(env.ProcRoot, parseSSInfo(noWS(ssLimBefore)), parseSSInfo(noWS(ssLimAfter)), 5, true)
+	for _, want := range []string{
+		"[warn] net.ipv4.tcp_window_scaling is 0: new connections cannot negotiate window scaling, so their windows stop at 64 KB",
+		"[warn] net.ipv4.tcp_moderate_rcvbuf is 0: receive-buffer autotuning is off, so receive buffers stay at the tcp_rmem default 85 KB",
+		"limited by the PEER's receive window 100% of it (rwnd_limited); no window scaling negotiated (no wscale in ss): the window cannot exceed 64 KB; RTT 40.2 ms",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "tcp_rmem max is only") {
+		t.Errorf("256 KB max is not flagged as small by itself:\n%s", out)
+	}
+}

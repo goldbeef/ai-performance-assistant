@@ -68,10 +68,24 @@ func bufferLimited(before, after []ssConn, secs float64) []limitHit {
 	return hits
 }
 
-// smallBufferSignals flags tcp_rmem / tcp_wmem maxima far below the kernel
-// defaults: they cap the window, and so the throughput, of every connection.
+// smallBufferSignals flags settings that cap the window, and so the
+// throughput, of every connection: window scaling off (64 KB at most),
+// receive autotuning off, and tcp_rmem / tcp_wmem maxima far below the
+// kernel defaults.
 func smallBufferSignals(procRoot string) []string {
 	var out []string
+	if ws := readSysctlVals(procRoot, "net/ipv4/tcp_window_scaling"); ws.ok && ws.vals[0] == 0 {
+		const win = 64 << 10
+		out = append(out, fmt.Sprintf("[warn] net.ipv4.tcp_window_scaling is 0: new connections cannot negotiate window scaling, so their windows stop at 64 KB whatever tcp_rmem/tcp_wmem allow; one connection moves at most %s at 10 ms RTT and %s at 50 ms. Set it back to 1 (connections opened while it was 0 keep the limit)",
+			humanMbps(ceilingMbps(win, 10*time.Millisecond)), humanMbps(ceilingMbps(win, 50*time.Millisecond))))
+	}
+	if mod := readSysctlVals(procRoot, "net/ipv4/tcp_moderate_rcvbuf"); mod.ok && mod.vals[0] == 0 {
+		def := "tcp_rmem default"
+		if r := readSysctlVals(procRoot, "net/ipv4/tcp_rmem"); r.ok && len(r.vals) >= 2 {
+			def = fmt.Sprintf("the tcp_rmem default %s", humanBytes(r.vals[1]))
+		}
+		out = append(out, fmt.Sprintf("[warn] net.ipv4.tcp_moderate_rcvbuf is 0: receive-buffer autotuning is off, so receive buffers stay at %s instead of growing toward tcp_rmem max with the bandwidth-delay product", def))
+	}
 	adv := readSysctlVals(procRoot, "net/ipv4/tcp_adv_win_scale")
 	advScale := int64(1)
 	if adv.ok {
@@ -133,6 +147,9 @@ func tcpLimitAnalysis(procRoot string, before, after []ssConn, secs float64, ssO
 		}
 		if h.rcvFull {
 			why = append(why, fmt.Sprintf("receive buffer full of unread data (%s of %s): this host reads slowly", humanBytes(h.c.rqueued), humanBytes(h.c.rcvbuf)))
+		}
+		if !h.c.wscale && (h.rwndPct >= limitMinPct || h.sndPct >= limitMinPct) {
+			why = append(why, "no window scaling negotiated (no wscale in ss): the window cannot exceed 64 KB")
 		}
 		proc := h.c.proc
 		if proc == "" {
