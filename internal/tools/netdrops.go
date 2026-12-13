@@ -67,6 +67,7 @@ func netDrops(ctx context.Context, e *Env, in Input) (string, error) {
 	before.qdisc, tcErr = readQdiscs(ctx, e)
 	fwFail := map[string]string{}
 	before.fw = readFirewall(ctx, e, fwFail)
+	neighBefore := takeNeighSnap(e.ProcRoot)
 	start := time.Now()
 	ticks, err := sampleTimeline(ctx, e, ifaces, in.Duration)
 	if err != nil {
@@ -78,6 +79,7 @@ func netDrops(ctx context.Context, e *Env, in Input) (string, error) {
 		after.qdisc, tcErr = readQdiscs(ctx, e)
 	}
 	after.fw = readFirewall(ctx, e, fwFail)
+	neighAfter := takeNeighSnap(e.ProcRoot)
 	dur := max(1, float64(in.Duration), time.Since(start).Seconds())
 
 	rings := map[string]string{}
@@ -91,6 +93,7 @@ func netDrops(ctx context.Context, e *Env, in Input) (string, error) {
 	}
 	ct := conntrackUsage(e.ProcRoot)
 	out := renderNetDrops(ifaces, before, after, dur, ethErr, rings, ct, tcErr, fwFail, timeline, tlSignals, readUptime(e.ProcRoot))
+	out += neighAnalysis(ctx, e, neighBefore, neighAfter, dur)
 	// UDP drops: attribute them to sockets (per-socket drop counters).
 	if after.snmp["Udp.InErrors"] > before.snmp["Udp.InErrors"] || after.snmp["Udp.RcvbufErrors"] > before.snmp["Udp.RcvbufErrors"] {
 		out += udpSocketDrops(ctx, e)

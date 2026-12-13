@@ -175,7 +175,9 @@ func catalog() []*Tool {
 				"netem impairment with its parameters), kernel backlog drops and time_squeeze " +
 				"(/proc/net/softnet_stat), and protocol " +
 				"stack counters (the netstat -s data: UDP RcvbufErrors/SndbufErrors/NoPorts, TCP retransmission " +
-				"rate and RTO timeouts, accept-queue overflows, socket-memory drops), conntrack table usage and " +
+				"rate and RTO timeouts, accept-queue overflows, socket-memory drops), neighbour (ARP/NDP) resolution " +
+				"(failed resolutions and packets discarded while unresolved in the window, INCOMPLETE/FAILED entries, " +
+				"the default gateway among them, table size vs gc_thresh3), conntrack table usage and " +
 				"statistics (drop/early_drop when the table is full, insert_failed races, invalid), and per-rule " +
 				"counters of firewall DROP/REJECT rules and DROP policies (iptables-save -c, ip6tables-save -c, " +
 				"nft; needs root). " +

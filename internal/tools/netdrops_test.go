@@ -213,9 +213,9 @@ func TestNetDropsBootOnlyAndMissingTools(t *testing.T) {
 			n++
 		}
 	}
-	// one each: ethtool, tc, iptables-save, ip6tables-save, nft, conntrack
-	if n != 1 || len(f.fr.calls) != 6 {
-		t.Errorf("ethtool called %d times (want 1), %d calls in total (want 6)", n, len(f.fr.calls))
+	// one each: ethtool, tc, iptables-save, ip6tables-save, nft, conntrack, ip neigh
+	if n != 1 || len(f.fr.calls) != 7 {
+		t.Errorf("ethtool called %d times (want 1), %d calls in total (want 7)", n, len(f.fr.calls))
 	}
 }
 
