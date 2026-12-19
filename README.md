@@ -17,6 +17,7 @@ What is here: a CLI, 23 built-in safe diagnostic tools, timeouts and output trun
   - [Running a fault scenario by hand (two terminals)](#running-a-fault-scenario-by-hand-two-terminals)
   - [No Linux VM: run it in Docker on a Mac](#no-linux-vm-run-it-in-docker-on-a-mac)
 - [How it works](#how-it-works)
+  - [The agent loop](#the-agent-loop)
   - [Using OpenAI-compatible APIs](#using-openai-compatible-apis)
 - [Built-in tools](#built-in-tools)
   - [How tools are chosen](#how-tools-are-chosen)
@@ -253,24 +254,88 @@ Common flags (`perfdiag diagnose -h` lists them all):
 
 ## How it works
 
+perfdiag is a tool-use AI agent. The code does not decide what to check or in which order: the LLM reads each tool's output and decides what to call next, until it has enough evidence to write the report. Its reach is fixed, though: it can only call the 22 read-only tools, with three bounded integer parameters.
+
+| | A diagnostic script | perfdiag |
+| --- | --- | --- |
+| What happens next | hard-coded | the model decides after reading the previous output |
+| Conclusions | a human reads the output | the model writes a report that cites the numbers |
+| What it can do | whatever the script does | only tools from a fixed list, with validated input |
+
+### The agent loop
+
+The core is one loop, `Session.run` in `internal/agent/agent.go`:
+
 ```
-symptom ──► LLM (tool use, adaptive thinking)
-              │  ▲
-     tool_use │  │ tool_result (truncated output / error)
-              ▼  │
-         tools.Registry ── validate input ── fixed argv, no shell ──► vmstat / bcc / bpftrace …
-              │
-              ▼
-      Markdown report: Summary / Evidence / Analysis / Recommendations / Next steps + appendix (all raw output)
+┌──────────────── request 1 ────────────────┐
+│ system: diagnosis method + report format  │
+│ user:   symptom / PID / context / time    │
+│ tools:  22 tool names, descriptions, JSON │
+│         schemas of their parameters       │
+└─────────────────────┬─────────────────────┘
+                      ▼
+               LLM returns a turn
+                      │
+        ┌─────────────┴──────────────┐
+   has tool calls                text only
+        │                            │
+        ▼                            ▼
+ perfdiag validates the input,   that is the report;
+ runs the tools concurrently     the loop ends and the
+ (4 at a time)                   Markdown file is written
+        │
+        ▼
+ each output goes back as a tool_result,
+ appended to the conversation ──► next request
 ```
 
-- **The method lives in the system prompt** (`internal/agent/prompt.go`): triage with the "60-second checklist" first, apply the USE method (utilisation, saturation, errors) to every resource, then drill down with eBPF; every conclusion must cite numbers from tool output.
-- **Tools requested in the same turn run concurrently** (4 at a time by default); results are returned in call order.
-- **Turn budget**: the second-to-last turn gets a notice appended to the tool results, and the last turn sets `tool_choice: none`, so a report is always produced.
-- **The report appendix** keeps each call's input, duration and raw output, so humans can check the model's conclusions.
-- **Pluggable model backends** (`internal/llm`): the agent depends only on the `Provider` interface; each backend keeps the conversation history in its own native format.
-  - `anthropicllm`: Claude Messages API (official Go SDK) with adaptive thinking, effort, automatic prompt caching and server-side refusal fallback; thinking blocks are kept verbatim in the history.
-  - `openaillm`: Chat Completions + function calling over plain net/http, with automatic retries on 429/5xx. Tool errors are sent back with an `ERROR:` prefix (this API has no is_error field).
+**1. What each request carries.** The providers' native tool-use APIs are used; no text parsing.
+
+- **System prompt** (`internal/agent/prompt.go`): triage with the "60-second checklist" first, apply the USE method (utilisation, saturation, errors) to every resource, then drill down with eBPF. It also explains how to read the metrics, requires every conclusion to cite numbers from tool output, asks to rank evidence by whether it is happening now, and defines the report sections.
+- **User message**: the symptom, the PID, extra context, and the host's local time.
+- **Tool definitions**: each tool's name, a description of when to use it, and a JSON Schema of its parameters. The descriptions are what the model picks tools by.
+
+**2. How the model "calls" a tool.** The model never executes anything on the host. Its reply only says "call `mpstat` with `{"duration":5}`", possibly several calls at once. perfdiag does the rest:
+
+- validates the input (`Registry.Execute` in `internal/tools/registry.go`): unknown fields, out-of-range values and non-existent PIDs are rejected;
+- runs a fixed argv with `exec`, without a shell, under a timeout;
+- truncates the output to 8 KB (head and tail kept) and returns it as a `tool_result`. Errors go back too, so the model can adjust: given `duration must be between 1 and 5`, it retries with 5 in the next turn.
+
+**3. The whole history is resent every turn.** LLM APIs are stateless, so each request carries **every earlier message and tool output**. That is why more turns cost more (a diagnosis is about 50k tokens), and why follow-ups "remember" the earlier evidence: a follow-up is just another user message in the same conversation. The Claude backend enables prompt caching, so the repeated prefix is billed at a much lower rate; OpenAI caches long prefixes automatically.
+
+**4. A report is always produced.**
+
+- `-max-turns` limits the turns (default 15);
+- on the second-to-last turn, a notice is appended to the tool results: the budget is nearly used up, write the report next;
+- the last request sets `tool_choice: none`, so the model cannot call tools and has to write the report.
+
+**5. Pluggable model backends.** The agent does not know which model is behind it; it depends only on two interfaces in `internal/llm/llm.go`:
+
+```go
+type Provider interface {
+    Start(system, user string, tools []ToolSpec) Conversation
+}
+type Conversation interface {
+    Next(ctx context.Context, final bool) (*Turn, error) // send the request, get text + tool calls back
+    AddToolResults(results []ToolResult, note string)
+    AddUserMessage(text string)                          // follow-ups
+}
+```
+
+Each backend keeps the history in its own native format and converts between them, so the loop never changes:
+
+- `anthropicllm`: Claude Messages API (official Go SDK) with adaptive thinking, effort, automatic prompt caching and server-side refusal fallback; `tool_use` / `tool_result` content blocks; thinking blocks are kept verbatim in the history.
+- `openaillm`: Chat Completions + function calling over plain net/http, with automatic retries on 429/5xx; `tool_calls` and `role: tool` messages. Tool errors are sent back with an `ERROR:` prefix (this API has no is_error field). DeepSeek, Qwen, Ollama and other compatible APIs use this backend too.
+
+**Example: the `softirq-hotspot` eval scenario**
+
+| Turn | The model's decision | What perfdiag does |
+| --- | --- | --- |
+| 1 | triage: asks for 11 tools at once, including `mpstat`, `net_drops`, `tcp_conn` | runs them concurrently and returns the outputs |
+| 2 | sees CPU0 at 99% `%soft` and, following the prompt's rule, calls `cpu_irq` | returns: 69% of NET_RX on CPU0, lo `rps_cpus=1` |
+| 3 | has enough evidence and calls no tool: writes the report | receives plain text, ends the loop, writes the Markdown file |
+
+Run with `-v` to see the model's thinking summary for every turn in the terminal. The report appendix keeps each call's input, duration and raw output, so humans can check the model's conclusions.
 
 ### Using OpenAI-compatible APIs
 
